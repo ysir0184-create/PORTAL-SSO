@@ -1,0 +1,255 @@
+import { Song, EventItem, ProductItem, DonationConfig, OfficialLink } from "./types";
+
+export const initialSongs: Song[] = [
+  {
+    id: "song_1",
+    title: "SSO Ambient Synth Wave",
+    artist: "Fats ft. Vollen",
+    desc: "Lagu tema ambient bernuansa futuristik untuk menemani perjalanan sekte Slai Olai.",
+    audio: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"
+  },
+  {
+    id: "song_2",
+    title: "Slai Olai Energy Anthem",
+    artist: "L & Vollen",
+    desc: "Musik penyemangat dalam menjaga kehormatan dan menyebarkan ajaran yang agung.",
+    audio: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3"
+  },
+  {
+    id: "song_3",
+    title: "Penjaga Gerbang Lo-Fi Beats",
+    artist: "Dfz Electro",
+    desc: "Ketukan santai bikinan Atmin bermartabat untuk menjaga keseimbangan perkumpulan.",
+    audio: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3"
+  }
+];
+
+export const initialEvents: EventItem[] = [
+  {
+    id: "event_1",
+    nama: "Gath Akbar Sekte Slai Olai",
+    lokasi: "Discord Server Portal",
+    date: "2026-06-25",
+    time: "20:00",
+    deskripsi: "Kumpul bersama seluruh pengembara untuk merayakan pencapaian portal SSO v0.0.5."
+  },
+  {
+    id: "event_2",
+    nama: "Ritual Pembagian Slai Olai Gratis",
+    lokasi: "Markas Besar Atmin",
+    date: "2026-07-02",
+    time: "15:00",
+    deskripsi: "Acara pembagian makanan sekte yang dipimpin langsung oleh pendiri besar Fats."
+  }
+];
+
+export const initialProducts: ProductItem[] = [
+  {
+    id: "prod_1",
+    nama: "Slai Olai Strawberry (Special Edition)",
+    harga: "Stok Terbatas",
+    desc: "Biskuit pusaka sekte dengan selai strawberry murni. Memberikan energi 100% instan untuk Atmin.",
+    foto: "https://images.unsplash.com/photo-1608686207856-001b95cf60ca?auto=format&fit=crop&q=80&w=200&h=200"
+  },
+  {
+    id: "prod_2",
+    nama: "Lanyard & Badge 'Agung Gold'",
+    harga: 85000,
+    desc: "Lencana member permanen dengan balutan kuningan berlapis emas. Mengesahkan kedudukan Anda di portal.",
+    foto: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&q=80&w=200&h=200"
+  },
+  {
+    id: "prod_3",
+    nama: "Request Lagu Prioritas Admin",
+    harga: 15000,
+    desc: "Layanan penambahan lagu pilihan Anda langsung diproses oleh Atmin dalam waktu kurang dari 10 menit.",
+    foto: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&q=80&w=200&h=200"
+  }
+];
+
+export const initialDonation: DonationConfig = {
+  targetName: "MEMPERBARUI LAYANAN ONLINE DATABASE & INFRASTRUCTURE",
+  goal: 1500000,
+  collected: 275000,
+  adminPasscode: "Aze15f&%&",
+  paymentLink: "https://link.dana.id/minta?full_url=https://qr.dana.id/v1/281012012024052469157819",
+  benefits: [
+    "Nickname Anda diabadikan selamanya di jajaran Donatur Utama.",
+    "Free Slai Olai Strawberry jika dikirim langsung ke kos Atmin Fats.",
+    "Hak Istimewa merequest lagu prioritas paling diutamakan.",
+    "Mendapatkan pahala dan tabungan surga portal."
+  ]
+};
+
+export const initialOfficialLinks: OfficialLink[] = [
+  {
+    id: "link_wa",
+    title: "Saluran WhatsApp Resmi SSO",
+    url: "https://whatsapp.com/channel/0029Vb77C1n5vKA8OeVTVg38",
+    desc: "Media siaran berita maklumat ajaran Fats.",
+    badge: "WA"
+  },
+  {
+    id: "link_drive",
+    title: "Dokumen Perjalanan SSO (Drive)",
+    url: "https://drive.google.com/drive/folders/1d-_OVeB3TGj004jEQsBo_rFJmsxADqil",
+    desc: "Arsip riwayat dokumentasi petualangan dan memori.",
+    badge: "GD"
+  }
+];
+
+export const originalMembers = [
+  {
+    id: "struct_fats",
+    name: "Fats",
+    avatar: "FA",
+    role: "Owner",
+    title: "Atmin Terhebat · Pencetus Ide",
+    desc: "Pendiri Sekte Slai Olai Yang Agung, sang penggerak pertama seluruh perjalanan spiritual ini.",
+    color: "from-cyan-500 to-blue-600",
+    badgeColor: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20"
+  },
+  {
+    id: "struct_l",
+    name: "L",
+    avatar: "L",
+    role: "Owner",
+    title: "Atmin Terhormat · Inovator",
+    desc: "Penjaga kehormatan dan kebijaksanaan tak terbatas dalam menyebarkan sekte ke penjuru portal.",
+    color: "from-purple-500 to-indigo-600",
+    badgeColor: "bg-purple-500/10 text-purple-400 border-purple-500/20"
+  },
+  {
+    id: "struct_vollen",
+    name: "Vollen",
+    avatar: "VO",
+    role: "Owner",
+    title: "Atmin Terkuat · Penjaga",
+    desc: "Pilar kekuatan mutlak yang melindungi para pengembara dari bahaya kekosongan dan kekacauan luar.",
+    color: "from-pink-500 to-rose-600",
+    badgeColor: "bg-pink-500/10 text-pink-400 border-pink-500/20"
+  },
+  {
+    id: "struct_dfz",
+    name: "Dfz",
+    avatar: "DZ",
+    role: "Admin",
+    title: "Atmin Bermartabat · Belum Diketahui",
+    desc: "Pengemban martabat sekte, penata keseimbangan and orkestrator sistem dalam perkumpulan.",
+    color: "from-amber-500 to-yellow-600",
+    badgeColor: "bg-amber-500/10 text-amber-400 border-amber-500/20"
+  }
+];
+
+export const originalAgungMembers = [
+  {
+    id: "azka",
+    name: "Azkakingsigma9987",
+    avatar: "AZ",
+    tier: "AGUNG SIGMA",
+    tagline: "Kesetiaan adalah kunci, Slai Olai adalah energi.",
+    since: "Awal Perkumpulan",
+    rank: "Ksatria Elite",
+    color: "from-purple-500 to-indigo-500",
+    glowColor: "rgba(163, 0, 255, 0.4)"
+  },
+  {
+    id: "sigit",
+    name: "Sigit",
+    avatar: "SI",
+    tier: "SEPUPU UTAMA",
+    tagline: "Tanpa pendaran neon, dunia kita hanyalah kegelapan.",
+    since: "Maret 2024",
+    rank: "Ketua Keamanan",
+    color: "from-blue-500 to-cyan-500",
+    glowColor: "rgba(0, 242, 255, 0.4)"
+  },
+  {
+    id: "raja",
+    name: "Raja Slai Olai",
+    avatar: "RS",
+    tier: "MAHARAJA BISKUIT",
+    tagline: "Biskuit sejati tidak akan hancur walau diterpa badai dunia.",
+    since: "Januari 2024",
+    rank: "Bendahara Agung",
+    color: "from-yellow-500 to-amber-600",
+    glowColor: "rgba(255, 170, 0, 0.4)"
+  },
+  {
+    id: "ksatria",
+    name: "Ksatria Jamur",
+    avatar: "KJ",
+    tier: "KIPER BIODIVERSITAS",
+    tagline: "Tumbuh dalam keheningan, kuat dalam kebersamaan.",
+    since: "April 2024",
+    rank: "Penyidik Hutan",
+    color: "from-emerald-500 to-teal-500",
+    glowColor: "rgba(16, 185, 129, 0.4)"
+  },
+  {
+    id: "sepuh",
+    name: "Sang Sepuh",
+    avatar: "SS",
+    tier: "SEPUH PURBA",
+    tagline: "Aku telah melihat lahir dan tenggelamnya berbagai bintang portal.",
+    since: "Zaman Prasejarah Portal",
+    rank: "Konsultan Spiritual",
+    color: "from-cyan-500 to-pink-500",
+    glowColor: "rgba(6, 182, 212, 0.4)"
+  },
+  {
+    id: "penjaga",
+    name: "Penjaga Gerbang",
+    avatar: "PG",
+    tier: "PENJAGA DEFENSI",
+    tagline: "Siapa pun yang berniat jahat tidak akan sanggup melangkah melewatiku.",
+    since: "Februari 2024",
+    rank: "Garda Terdepan",
+    color: "from-rose-500 to-red-600",
+    glowColor: "rgba(244, 63, 94, 0.4)"
+  }
+];
+
+export const changelogs = [
+  {
+    version: "v1.0.0 (Beta Edition) - Modern Update",
+    items: [
+      "Firestore Sync: Sistem database riil terintegrasi Firebase Firestore. Tidak lagi tergantung memori browser lokal!",
+      "Firebase Security Auth: Menggunakan Google Sign-in resmi untuk perlindungan identitas Member yang Agung secara aman.",
+      "Desain Aura Obsidian: Antarmuka yang didesain ulang total dengan detail border halus, blur backdrop tinggi, aurora pendaran visual, dan interaksi yang halus.",
+      "Player Audio Premium: Pemutar lagu visual modern dengan visualizer gelombang (wave) CSS, live tracking seekbar yang presisi, kontrol waktu (elapsed/duration), dan auto-next track.",
+      "Donasi & Toko Live: Kustomisasi target donasi dengan bar persentase riil dan integrasi foto Base64/URL untuk katalog toko.",
+      "Satu Sentuhan Integrasi Google: Member Agung mendapatkan tier unik langsung tersimpan di Firestore setelah login pertama mereka."
+    ],
+    status: "new"
+  },
+  {
+    version: "v0.0.5 (Alpha Edition)",
+    items: [
+      "Online mode: Gak punya anggaran untuk bayar database online cik woilah😹"
+    ],
+    status: "past"
+  },
+  {
+    version: "v0.0.4 (Alpha Edition)",
+    items: [
+      "Musik: Implementasi fitur Play/Pause, Download, dan Seekbar (Bilah Durasi).",
+      "Admin Musik: Penambahan fitur Preview Audio sebelum publikasi database.",
+      "Donatur: Sistem Target Donasi dinamis dengan Progress Bar & Persentase otomatis.",
+      "Mode Atmin: Layar pusat kendali baru dengan sistem navigasi menu (Secure Access).",
+      "Dashboard Atmin: Akses monitoring struktur organisasi kini terbuka tanpa password.",
+      "Status Sistem: Diagnostik penggunaan memori riil dengan visualisasi Donut Chart."
+    ],
+    status: "past"
+  },
+  {
+    version: "v0.0.3 (Alpha Edition)",
+    items: [
+      "Optimasi Mobile: Penambahan Floating Button & Settings Modal.",
+      "Manajemen Font: Kontrol skala teks tersimpan di LocalStorage.",
+      "Admin Acara (AAC): Sistem CRUD & Filter Status.",
+      "UI/UX: Minimalist Scrollbar & Refinement tema."
+    ],
+    status: "past"
+  }
+];

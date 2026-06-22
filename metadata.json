@@ -1,0 +1,6 @@
+{
+  "name": "FVZD Portal - SSO Hub",
+  "description": "Portal SSO resmi yang modern dan didukung oleh Firebase Google Sign-In dan Firestore untuk data musik, donor target, katalog toko, & daftar acara.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

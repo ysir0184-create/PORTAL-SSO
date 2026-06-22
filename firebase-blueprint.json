@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "User configuration containing authorization roles and badge tiers",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "role": { "type": "string", "enum": ["member", "admin", "owner"] },
+        "tier": { "type": "string" },
+        "registeredAt": { "type": "string" }
+      },
+      "required": ["uid", "email", "displayName", "photoURL", "role", "tier"]
+    },
+    "Song": {
+      "title": "Song",
+      "description": "A dynamic media item representing custom community tracks/musical loops",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "desc": { "type": "string" },
+        "audio": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["title", "artist", "desc", "audio"]
+    },
+    "Event": {
+      "title": "Event Item",
+      "description": "An upcoming event scheduled for the community",
+      "type": "object",
+      "properties": {
+        "nama": { "type": "string" },
+        "lokasi": { "type": "string" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "deskripsi": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["nama", "lokasi", "date", "time", "deskripsi"]
+    },
+    "Product": {
+      "title": "Product Item",
+      "description": "A dynamic product item in the community catalogue",
+      "type": "object",
+      "properties": {
+        "nama": { "type": "string" },
+        "harga": { "type": "string" },
+        "desc": { "type": "string" },
+        "foto": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["nama", "harga", "desc", "foto"]
+    },
+    "Donation": {
+      "title": "Donation Config",
+      "description": "Global settings representing active funding goals and collected amounts",
+      "type": "object",
+      "properties": {
+        "targetName": { "type": "string" },
+        "goal": { "type": "number" },
+        "collected": { "type": "number" }
+      },
+      "required": ["targetName", "goal", "collected"]
+    },
+    "Structure": {
+      "title": "Structure Member",
+      "description": "Organizational main structure and founder members",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "avatar": { "type": "string" },
+        "role": { "type": "string" },
+        "title": { "type": "string" },
+        "desc": { "type": "string" },
+        "color": { "type": "string" },
+        "badgeColor": { "type": "string" },
+        "order": { "type": "number" }
+      },
+      "required": ["name", "avatar", "role", "title", "desc", "color", "badgeColor"]
+    },
+    "LegendaryMember": {
+      "title": "Legendary Member",
+      "description": "Legendary agung member directory",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "avatar": { "type": "string" },
+        "tier": { "type": "string" },
+        "tagline": { "type": "string" },
+        "since": { "type": "string" },
+        "rank": { "type": "string" },
+        "color": { "type": "string" },
+        "glowColor": { "type": "string" },
+        "order": { "type": "number" }
+      },
+      "required": ["name", "avatar", "tier", "tagline", "since", "rank", "color", "glowColor"]
+    },
+    "Donator": {
+      "title": "Donator",
+      "description": "Active financial supporter or donor record",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "amount": { "type": "number" },
+        "message": { "type": "string" },
+        "date": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["name", "amount"]
+    },
+    "SektePolicy": {
+      "title": "Sekte Policy",
+      "description": "Rules and directives for members of the community",
+      "type": "object",
+      "properties": {
+        "number": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["number", "title", "content"]
+    },
+    "OfficialLink": {
+      "title": "Official Link",
+      "description": "Link eksternal portal resmi",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "desc": { "type": "string" },
+        "badge": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["title", "url", "desc", "badge"]
+    }
+  },
+  "firestore": {
+    "users": {
+      "schema": "User",
+      "description": "Profiles, badges, and roles for members"
+    },
+    "songs": {
+      "schema": "Song",
+      "description": "Music playlist of the community"
+    },
+    "events": {
+      "schema": "Event",
+      "description": "Upcoming community events schedule"
+    },
+    "products": {
+      "schema": "Product",
+      "description": "Catalogue and products"
+    },
+    "donations_config": {
+      "schema": "Donation",
+      "description": "Global config document tracking targets"
+    },
+    "structures": {
+      "schema": "Structure",
+      "description": "Main structural founder members"
+    },
+    "legendary_members": {
+      "schema": "LegendaryMember",
+      "description": "Legendary agung member directory"
+    },
+    "donators": {
+      "schema": "Donator",
+      "description": "Leaderboard of financial contributors"
+    },
+    "policies": {
+      "schema": "SektePolicy",
+      "description": "Core policies and spiritual guidelines of the sekte"
+    },
+    "official_links": {
+      "schema": "OfficialLink",
+      "description": "Directory of official external links"
+    }
+  }
+}

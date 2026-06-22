@@ -1,0 +1,220 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global safety net - default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasEmail() {
+      return isSignedIn() && request.auth.token != null && 'email' in request.auth.token;
+    }
+
+    function isBootstrappedAdmin() {
+      return hasEmail() && (
+        request.auth.token.email == 'ysir0184@gmail.com' ||
+        request.auth.token.email == 'admin@sso.com' ||
+        request.auth.token.email == 'fats@sso.com' ||
+        request.auth.token.email == 'vollen@sso.com' ||
+        request.auth.token.email == 'l@sso.com'
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'owner'])
+      );
+    }
+
+    function getEmailLower(data) {
+      return (data != null && 'email' in data) ? data.email : '';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity Validations
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() <= 200 &&
+             data.photoURL is string && data.photoURL.size() <= 2048 &&
+             data.role in ['member', 'admin', 'owner'] &&
+             data.tier is string && data.tier.size() <= 100;
+    }
+
+    function isValidSong(data) {
+      return data.title is string && data.title.size() <= 200 &&
+             data.artist is string && data.artist.size() <= 200 &&
+             data.desc is string && data.desc.size() <= 1000 &&
+             data.audio is string && data.audio.size() <= 1000000;
+    }
+
+    function isValidEvent(data) {
+      return data.nama is string && data.nama.size() <= 200 &&
+             data.lokasi is string && data.lokasi.size() <= 500 &&
+             data.date is string && data.date.size() <= 20 &&
+             data.time is string && data.time.size() <= 20 &&
+             data.deskripsi is string && data.deskripsi.size() <= 2000;
+    }
+
+    function isValidProduct(data) {
+      return data.nama is string && data.nama.size() <= 200 &&
+             data.desc is string && data.desc.size() <= 2000 &&
+             data.foto is string && data.foto.size() <= 1000000 &&
+             ((data.harga is string && data.harga.size() <= 100) || data.harga is number);
+    }
+
+    function isValidDonation(data) {
+      return data.targetName is string && data.targetName.size() <= 200 &&
+             data.goal is number &&
+             data.collected is number &&
+             (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 1000)) &&
+             (!('benefits' in data) || (data.benefits is list));
+    }
+
+    function isValidStructure(data) {
+      return data.name is string && data.name.size() <= 100 &&
+             data.avatar is string && data.avatar.size() <= 10 &&
+             data.role is string && data.role.size() <= 50 &&
+             data.title is string && data.title.size() <= 200 &&
+             data.desc is string && data.desc.size() <= 1000 &&
+             data.color is string && data.color.size() <= 100 &&
+             data.badgeColor is string && data.badgeColor.size() <= 100 &&
+             (!('order' in data) || data.order is number);
+    }
+
+    function isValidLegendaryMember(data) {
+      return data.name is string && data.name.size() <= 100 &&
+             data.avatar is string && data.avatar.size() <= 1000000 &&
+             data.tier is string && data.tier.size() <= 100 &&
+             data.tagline is string && data.tagline.size() <= 500 &&
+             data.since is string && data.since.size() <= 100 &&
+             data.rank is string && data.rank.size() <= 100 &&
+             data.color is string && data.color.size() <= 100 &&
+             data.glowColor is string && data.glowColor.size() <= 100 &&
+             (!('order' in data) || data.order is number);
+    }
+
+    function isValidDonator(data) {
+      return data.name is string && data.name.size() <= 200 &&
+             data.amount is number &&
+             (!('message' in data) || (data.message is string && data.message.size() <= 1000)) &&
+             (!('date' in data) || (data.date is string && data.date.size() <= 100)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
+    }
+
+    function isValidSektePolicy(data) {
+      return data.number is string && data.number.size() <= 100 &&
+             data.title is string && data.title.size() <= 500 &&
+             data.content is string && data.content.size() <= 5000 &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
+    }
+
+    function isValidOfficialLink(data) {
+      return data.title is string && data.title.size() <= 200 &&
+             data.url is string && data.url.size() <= 1000 &&
+             data.desc is string && data.desc.size() <= 1000 &&
+             data.badge is string && data.badge.size() <= 20 &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
+    }
+
+    // Match Rules for Collections
+
+    match /users/{userId} {
+      allow list: if isAdmin();
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && request.auth.uid == userId && 
+                    isValidUser(incoming()) && 
+                    (incoming().role == 'member' || (isBootstrappedAdmin() && incoming().role in ['admin', 'owner'])) &&
+                    incoming().keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'role', 'tier']);
+      allow update: if isSignedIn() && (
+        (request.auth.uid == userId && incoming().role == existing().role && 
+          (!('tier' in incoming()) || (incoming().tier is string && incoming().tier.size() <= 100))
+        ) ||
+        (isAdmin() && (
+          (getEmailLower(existing()) != 'ysir0184@gmail.com' && 
+            (!('role' in incoming()) || incoming().role in ['member', 'admin', 'owner']) &&
+            (!('tier' in incoming()) || (incoming().tier is string && incoming().tier.size() <= 100))
+          ) ||
+          (getEmailLower(existing()) == 'ysir0184@gmail.com' && incoming().role == existing().role && 
+            (!('tier' in incoming()) || (incoming().tier is string && incoming().tier.size() <= 100))
+          )
+        ))
+      );
+      allow delete: if isAdmin() && getEmailLower(existing()) != 'ysir0184@gmail.com';
+    }
+
+    match /songs/{songId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidSong(incoming()) && 
+                    incoming().keys().hasAll(['title', 'artist', 'desc', 'audio']);
+      allow update: if isAdmin() && isValidSong(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /events/{eventId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidEvent(incoming()) && 
+                    incoming().keys().hasAll(['nama', 'lokasi', 'date', 'time', 'deskripsi']);
+      allow update: if isAdmin() && isValidEvent(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidProduct(incoming()) && 
+                    incoming().keys().hasAll(['nama', 'harga', 'desc', 'foto']);
+      allow update: if isAdmin() && isValidProduct(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /donations_config/{configId} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidDonation(incoming());
+    }
+
+    match /structures/{memberId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidStructure(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /legendary_members/{memberId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidLegendaryMember(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /donators/{donatorId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidDonator(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /policies/{policyId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidSektePolicy(incoming());
+      allow delete: if isAdmin();
+    }
+
+    match /official_links/{linkId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidOfficialLink(incoming());
+      allow delete: if isAdmin();
+    }
+  }
+}
