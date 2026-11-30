@@ -297,6 +297,11 @@ export default function App() {
   // --- Simulated Access (Local Storage Fallback) ---
   const [guestName, setGuestName] = useState("");
   const [showGuestModal, setShowGuestModal] = useState(false);
+  const [loginErrorHelp, setLoginErrorHelp] = useState<{
+    message: string;
+    code?: string;
+    inIframe?: boolean;
+  } | null>(null);
 
   // --- Clock HUD ---
   const [hudTime, setHudTime] = useState("");
@@ -524,13 +529,36 @@ export default function App() {
 
   // --- Auth Handlers ---
   const handleGoogleSignIn = async () => {
+    setLoginErrorHelp(null);
+    const inIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
     try {
       await signInWithPopup(auth, googleProvider);
       // onAuthStateChanged handles profile loading & notification cleanly without racing
     } catch (err: any) {
-      console.warn("Iframe/Popup Google signin blocked.", err);
-      triggerNotification("Iframe memblokir Google popup. Coba Mode Masuk Instan!", "info");
-      setShowGuestModal(true);
+      console.warn("Google signin error:", err?.code, err?.message, err);
+      const code = err?.code || "unknown";
+      if (code === "auth/unauthorized-domain") {
+        const msg = `Domain "${window.location.hostname}" belum terdaftar di Firebase Console → Authentication → Settings → Authorized domains.`;
+        setLoginErrorHelp({ message: msg, code, inIframe });
+        triggerNotification(msg, "error");
+      } else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        const msg = "Jendela pilih akun Google ditutup sebelum selesai. Klik masuk lagi untuk memilih akun.";
+        setLoginErrorHelp({ message: msg, code, inIframe });
+        triggerNotification(msg, "info");
+      } else {
+        const msg = inIframe
+          ? "Popup Google diblokir di dalam tampilan preview/iframe. Buka di tab baru atau izinkan pop-up browser."
+          : `Login Google gagal (${code}). Pastikan pop-up diizinkan oleh browser.`;
+        setLoginErrorHelp({ message: msg, code, inIframe });
+        triggerNotification(msg, "error");
+      }
     }
   };
 
@@ -984,9 +1012,15 @@ export default function App() {
       return;
     }
 
+    const finalAvatar = structureFormAvatar.trim() || structureFormName.substring(0, 2).toUpperCase();
+    if (finalAvatar.length > 900000) {
+      triggerNotification("Ukuran foto/URL avatar terlalu besar (maksimal 900KB).", "error");
+      return;
+    }
+
     const payload = {
       name: structureFormName.trim(),
-      avatar: structureFormAvatar.trim() || structureFormName.substring(0, 2).toUpperCase(),
+      avatar: finalAvatar,
       role: structureFormRole.trim(),
       title: structureFormTitle.trim(),
       desc: structureFormDesc.trim(),
@@ -1050,9 +1084,15 @@ export default function App() {
       return;
     }
 
+    const finalAvatar = legendaryFormAvatar.trim() || legendaryFormName.substring(0, 2).toUpperCase();
+    if (finalAvatar.length > 900000) {
+      triggerNotification("Ukuran foto/URL avatar terlalu besar (maksimal 900KB).", "error");
+      return;
+    }
+
     const payload = {
       name: legendaryFormName.trim(),
-      avatar: legendaryFormAvatar.trim() || legendaryFormName.substring(0, 2).toUpperCase(),
+      avatar: finalAvatar,
       tier: legendaryFormTier.trim(),
       tagline: legendaryFormTagline.trim(),
       since: legendaryFormSince.trim() || "Baru-baru ini",
@@ -1326,6 +1366,74 @@ export default function App() {
     });
   };
 
+  const isImageAvatar = (val?: string) => {
+    const v = (val || "").trim();
+    return v.startsWith("http://") || v.startsWith("https://") || v.startsWith("data:");
+  };
+
+  const compressImageToDataUrl = async (file: File, maxSize = 400, quality = 0.82): Promise<string> => {
+    if (!file.type.startsWith("image/")) {
+      throw new Error("File harus berupa gambar (JPG, PNG, WEBP, GIF).");
+    }
+
+    // Keep animated GIF or SVG intact when within Firestore size budget
+    if (file.type === "image/gif" || file.type === "image/svg+xml") {
+      const raw = await fileToBase64(file);
+      if (raw.length > 900000) {
+        throw new Error("Ukuran gambar GIF/SVG terlalu besar (maksimal ~650KB).");
+      }
+      return raw;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Gagal membaca file gambar."));
+        el.src = objectUrl;
+      });
+
+      const renderScaled = (limit: number, q: number): string => {
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        if (width > limit || height > limit) {
+          if (width >= height) {
+            height = Math.round((height * limit) / width);
+            width = limit;
+          } else {
+            width = Math.round((width * limit) / height);
+            height = limit;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          throw new Error("Canvas tidak tersedia untuk memproses gambar.");
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const webp = canvas.toDataURL("image/webp", q);
+        if (webp.startsWith("data:image/webp")) {
+          return webp;
+        }
+        return canvas.toDataURL("image/jpeg", q);
+      };
+
+      let result = renderScaled(maxSize, quality);
+      if (result.length > 900000) {
+        result = renderScaled(256, 0.7);
+      }
+      if (result.length > 900000) {
+        throw new Error("Ukuran foto masih terlalu besar setelah dikompresi.");
+      }
+      return result;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  };
+
   // Format Helper
   const formatRupiah = (num: number) => {
     return new Intl.NumberFormat("id-ID", {
@@ -1474,13 +1582,40 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    <button 
-                      onClick={handleGoogleSignIn}
-                      className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-900/60 hover:bg-indigo-950/20 border border-slate-850 hover:border-indigo-500/30 rounded-2xl text-white font-semibold text-xs cursor-pointer transition-all duration-300 group"
-                    >
-                      <LogIn className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
-                      <span>Masuk Menggunakan Google</span>
-                    </button>
+                    <div className="space-y-3">
+                      <button 
+                        onClick={handleGoogleSignIn}
+                        className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-900/60 hover:bg-indigo-950/20 border border-slate-850 hover:border-indigo-500/30 rounded-2xl text-white font-semibold text-xs cursor-pointer transition-all duration-300 group"
+                      >
+                        <LogIn className="w-4 h-4 text-indigo-400 group-hover:scale-110 transition-transform" />
+                        <span>Masuk Menggunakan Google</span>
+                      </button>
+
+                      {loginErrorHelp && (
+                        <div className="p-3.5 rounded-2xl bg-rose-950/30 border border-rose-500/30 text-left space-y-2.5">
+                          <div className="flex items-start gap-2 text-[11px] font-mono text-rose-300 leading-relaxed">
+                            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-rose-400" />
+                            <div>
+                              <p>{loginErrorHelp.message}</p>
+                              {loginErrorHelp.code && (
+                                <p className="text-[9px] text-rose-400/80 mt-1">Kode: {loginErrorHelp.code}</p>
+                              )}
+                            </div>
+                          </div>
+                          {loginErrorHelp.inIframe && (
+                            <a
+                              href={typeof window !== "undefined" ? window.location.href : "#"}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 rounded-xl text-[11px] font-mono font-bold text-indigo-200 transition-all"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Buka di Tab Baru untuk Login Google
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {/* Fallback Manual Guest login links */}
@@ -1755,8 +1890,12 @@ export default function App() {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {((structures && structures.length > 0) ? structures : originalMembers).map((member, idx) => (
                           <div key={idx} className="glass-panel p-5 rounded-xl border border-white/5 flex gap-4 hover:border-purple-500/40 transition-colors">
-                            <div className="w-12 h-12 rounded-xl flex items-center justify-center font-bold font-mono text-white text-lg bg-gradient-to-br from-purple-600 to-indigo-600 shadow-lg">
-                              {member.avatar}
+                            <div className={`w-12 h-12 rounded-xl flex items-center justify-center font-bold font-mono text-white text-lg bg-gradient-to-br ${member.color || "from-purple-600 to-indigo-600"} shadow-lg overflow-hidden flex-shrink-0`}>
+                              {isImageAvatar(member.avatar) ? (
+                                <img src={member.avatar} alt={member.name} className="w-full h-full object-cover" />
+                              ) : (
+                                member.avatar || member.name.substring(0, 2).toUpperCase()
+                              )}
                             </div>
                             <div className="flex-grow">
                               <div className="flex items-center justify-between">
@@ -1799,8 +1938,12 @@ export default function App() {
                             className="text-left glass-panel p-4 rounded-xl border border-white/5 hover:border-purple-500/50 hover:bg-slate-900/30 transition-all cursor-pointer group"
                           >
                             <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 rounded-lg flex items-center justify-center font-bold text-sm bg-gradient-to-tr from-purple-600 to-indigo-600 text-white shadow-lg group-hover:scale-105 transition-transform">
-                                {member.avatar}
+                              <div className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold text-sm bg-gradient-to-tr ${member.color || "from-purple-600 to-indigo-600"} text-white shadow-lg group-hover:scale-105 transition-transform overflow-hidden flex-shrink-0`}>
+                                {isImageAvatar(member.avatar) ? (
+                                  <img src={member.avatar} alt={member.name} className="w-full h-full object-cover" />
+                                ) : (
+                                  member.avatar || member.name.substring(0, 2).toUpperCase()
+                                )}
                               </div>
                               <div>
                                 <h4 className="text-xs font-bold text-white font-mono group-hover:text-purple-300 transition-colors">{member.name}</h4>
@@ -1831,8 +1974,12 @@ export default function App() {
                                   <X className="w-4 h-4" />
                                 </button>
                                 <div className="flex items-center gap-4 mb-4">
-                                  <div className="w-14 h-14 rounded-xl bg-gradient-to-tr from-purple-600 via-magenta to-indigo-600 flex items-center justify-center text-white font-bold text-xl shadow-lg">
-                                    {mb.avatar}
+                                  <div className={`w-14 h-14 rounded-xl bg-gradient-to-tr ${mb.color || "from-purple-600 via-magenta to-indigo-600"} flex items-center justify-center text-white font-bold text-xl shadow-lg overflow-hidden flex-shrink-0`}>
+                                    {isImageAvatar(mb.avatar) ? (
+                                      <img src={mb.avatar} alt={mb.name} className="w-full h-full object-cover" />
+                                    ) : (
+                                      mb.avatar || mb.name.substring(0, 2).toUpperCase()
+                                    )}
                                   </div>
                                   <div>
                                     <h3 className="text-lg font-bold text-white font-mono">{mb.name}</h3>
@@ -3302,14 +3449,68 @@ Hak Istimewa merequest lagu prioritas."
                             </div>
 
                             <div>
-                              <label className="block text-[10px] text-slate-400 mb-1 font-mono">FOTO / INISIAL AVATAR (URL ATAU 2 HURUF)</label>
-                              <input 
-                                type="text" 
-                                value={structureFormAvatar} 
-                                onChange={(e) => setStructureFormAvatar(e.target.value)}
-                                placeholder="e.g. AV atau link URL..." 
-                                className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 text-white font-sans outline-none"
-                              />
+                              <label className="block text-[10px] text-slate-400 mb-1 font-mono">FOTO / INISIAL AVATAR (UPLOAD, URL, ATAU 2 HURUF)</label>
+                              <div className="space-y-2.5">
+                                <div className="relative group flex flex-col items-center justify-center border border-dashed border-slate-800 hover:border-rose-500/50 bg-slate-950/60 rounded-xl p-3.5 transition-all text-center">
+                                  <input 
+                                    type="file" 
+                                    accept="image/*" 
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = "";
+                                      if (!file) return;
+                                      try {
+                                        const compressed = await compressImageToDataUrl(file);
+                                        setStructureFormAvatar(compressed);
+                                        triggerNotification("Foto pengurus siap disimpan!", "success");
+                                      } catch (err: any) {
+                                        triggerNotification(err?.message || "Gagal memproses foto.", "error");
+                                      }
+                                    }}
+                                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                                  />
+                                  <span className="text-lg">📸</span>
+                                  <span className="text-[11px] font-medium text-rose-300 mt-1">
+                                    {isImageAvatar(structureFormAvatar) ? "Ganti Foto Pengurus" : "Upload Foto Pengurus"}
+                                  </span>
+                                  <span className="text-[9px] text-slate-500">PNG, JPG, WEBP (Kompresi Otomatis)</span>
+                                </div>
+
+                                <input 
+                                  type="text" 
+                                  value={structureFormAvatar.startsWith("data:") ? "" : structureFormAvatar} 
+                                  onChange={(e) => setStructureFormAvatar(e.target.value)}
+                                  placeholder={structureFormAvatar.startsWith("data:") ? "Foto lokal terpasang — tempel URL atau ketik inisial untuk ganti" : "Atau tempel link URL foto / ketik 2 huruf inisial (e.g. AV)..."} 
+                                  className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 text-white font-sans outline-none"
+                                />
+
+                                {structureFormAvatar && (
+                                  <div className="flex items-center gap-3 bg-rose-500/5 p-2.5 rounded-xl border border-rose-500/15">
+                                    <div className={`w-10 h-10 rounded-lg bg-gradient-to-br ${structureFormColor || "from-slate-500 to-slate-600"} border border-white/10 overflow-hidden flex-shrink-0 flex items-center justify-center font-bold font-mono text-white text-xs`}>
+                                      {isImageAvatar(structureFormAvatar) ? (
+                                        <img src={structureFormAvatar} alt="Pratinjau Avatar" className="w-full h-full object-cover" />
+                                      ) : (
+                                        structureFormAvatar
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-[11px] font-bold text-slate-200 truncate">
+                                        {structureFormName || "Pratinjau Avatar Struktur"}
+                                      </p>
+                                      <p className="text-[9px] text-rose-300 font-mono">
+                                        {structureFormAvatar.startsWith("data:") ? "Foto Lokal (Terkompresi)" : isImageAvatar(structureFormAvatar) ? "Link URL Foto" : "Inisial Teks"}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setStructureFormAvatar("")}
+                                      className="text-slate-400 hover:text-rose-400 text-[10px] font-mono font-bold cursor-pointer px-2 py-1"
+                                    >
+                                      Reset
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             </div>
 
                             <div>
@@ -3574,14 +3775,68 @@ Hak Istimewa merequest lagu prioritas."
                             </div>
 
                             <div>
-                              <label className="block text-[10px] text-slate-400 mb-1 font-mono">FOTO / INISIAL AVATAR (URL ATAU 2 HURUF)</label>
-                              <input 
-                                type="text" 
-                                value={legendaryFormAvatar} 
-                                onChange={(e) => setLegendaryFormAvatar(e.target.value)}
-                                placeholder="e.g. AF atau link URL..." 
-                                className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 text-white font-sans outline-none"
-                              />
+                              <label className="block text-[10px] text-slate-400 mb-1 font-mono">FOTO / INISIAL AVATAR (UPLOAD, URL, ATAU 2 HURUF)</label>
+                              <div className="space-y-2.5">
+                                <div className="relative group flex flex-col items-center justify-center border border-dashed border-slate-800 hover:border-rose-500/50 bg-slate-950/60 rounded-xl p-3.5 transition-all text-center">
+                                  <input 
+                                    type="file" 
+                                    accept="image/*" 
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = "";
+                                      if (!file) return;
+                                      try {
+                                        const compressed = await compressImageToDataUrl(file);
+                                        setLegendaryFormAvatar(compressed);
+                                        triggerNotification("Foto legenda siap disimpan!", "success");
+                                      } catch (err: any) {
+                                        triggerNotification(err?.message || "Gagal memproses foto.", "error");
+                                      }
+                                    }}
+                                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                                  />
+                                  <span className="text-lg">📸</span>
+                                  <span className="text-[11px] font-medium text-rose-300 mt-1">
+                                    {isImageAvatar(legendaryFormAvatar) ? "Ganti Foto Legenda" : "Upload Foto Legenda"}
+                                  </span>
+                                  <span className="text-[9px] text-slate-500">PNG, JPG, WEBP (Kompresi Otomatis)</span>
+                                </div>
+
+                                <input 
+                                  type="text" 
+                                  value={legendaryFormAvatar.startsWith("data:") ? "" : legendaryFormAvatar} 
+                                  onChange={(e) => setLegendaryFormAvatar(e.target.value)}
+                                  placeholder={legendaryFormAvatar.startsWith("data:") ? "Foto lokal terpasang — tempel URL atau ketik inisial untuk ganti" : "Atau tempel link URL foto / ketik 2 huruf inisial (e.g. AF)..."} 
+                                  className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 text-white font-sans outline-none"
+                                />
+
+                                {legendaryFormAvatar && (
+                                  <div className="flex items-center gap-3 bg-rose-500/5 p-2.5 rounded-xl border border-rose-500/15">
+                                    <div className={`w-10 h-10 rounded-lg bg-gradient-to-br ${legendaryFormColor || "from-rose-500 to-red-600"} border border-white/10 overflow-hidden flex-shrink-0 flex items-center justify-center font-bold font-mono text-white text-xs`}>
+                                      {isImageAvatar(legendaryFormAvatar) ? (
+                                        <img src={legendaryFormAvatar} alt="Pratinjau Legenda" className="w-full h-full object-cover" />
+                                      ) : (
+                                        legendaryFormAvatar
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-[11px] font-bold text-slate-200 truncate">
+                                        {legendaryFormName || "Pratinjau Avatar Legenda"}
+                                      </p>
+                                      <p className="text-[9px] text-rose-300 font-mono">
+                                        {legendaryFormAvatar.startsWith("data:") ? "Foto Lokal (Terkompresi)" : isImageAvatar(legendaryFormAvatar) ? "Link URL Foto" : "Inisial Teks"}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setLegendaryFormAvatar("")}
+                                      className="text-slate-400 hover:text-rose-400 text-[10px] font-mono font-bold cursor-pointer px-2 py-1"
+                                    >
+                                      Reset
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
                             </div>
 
                             <div>

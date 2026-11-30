@@ -92,7 +92,7 @@ service cloud.firestore {
 
     function isValidStructure(data) {
       return data.name is string && data.name.size() <= 100 &&
-             data.avatar is string && data.avatar.size() <= 10 &&
+             data.avatar is string && data.avatar.size() <= 1000000 &&
              data.role is string && data.role.size() <= 50 &&
              data.title is string && data.title.size() <= 200 &&
              data.desc is string && data.desc.size() <= 1000 &&

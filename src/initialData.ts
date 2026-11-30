@@ -210,10 +210,28 @@ export const originalAgungMembers = [
   }
 ];
 
-export const APP_VERSION = "v1.0.1";
-export const APP_UPDATED_AT = "30 Nov 2026 · 18:15 WIB";
+export const APP_VERSION = "v1.0.3";
+export const APP_UPDATED_AT = "30 Nov 2026 · 19:15 WIB";
 
 export const changelogs = [
+  {
+    version: "v1.0.3 — Fix Login Google & Pilih Akun",
+    updatedAt: "30 Nov 2026 · 19:15 WIB",
+    items: [
+      "Pemilih Akun Google Otomatis: Menambahkan opsi pilih akun (select_account) saat login dengan Google.",
+      "Tidak Lagi Dipaksa Mode Tamu: Kegagalan popup/domain tidak lagi otomatis membuka Mode Tamu, melainkan menampilkan penyebab error dan opsi buka di tab baru."
+    ],
+    status: "new"
+  },
+  {
+    version: "v1.0.2 — Upload Foto Struktur & Member Agung",
+    updatedAt: "30 Nov 2026 · 18:30 WIB",
+    items: [
+      "Upload Foto Struktur Organisasi & Member Yang Agung: Admin dan Owner kini dapat mengunggah foto langsung dari galeri/perangkat dengan kompresi otomatis.",
+      "Pratinjau & Tampilan Publik: Kartu Struktur Organisasi, grid Member Yang Agung, dan detail profil kini merender foto avatar secara penuh maupun fallback inisial."
+    ],
+    status: "past"
+  },
   {
     version: "v1.0.1 — Security, Stability & Version Tracker",
     updatedAt: "30 Nov 2026 · 18:15 WIB",
@@ -223,7 +241,7 @@ export const changelogs = [
       "Portal Recovery Mode: Penambahan ErrorBoundary otomatis agar gangguan rendering menampilkan opsi muat ulang aman.",
       "Pelacak Versi & Tanggal Update: Penambahan informasi versi aktif dan waktu pembaruan terakhir di footer serta catatan versi."
     ],
-    status: "new"
+    status: "past"
   },
   {
     version: "v1.0.0 (Beta Edition) - Modern Update",
