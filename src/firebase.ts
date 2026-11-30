@@ -1,18 +1,21 @@
 import { initializeApp } from "firebase/app";
-import { getFirestore } from "firebase/firestore";
+import { getFirestore, doc, getDocFromServer } from "firebase/firestore";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
-
-const firebaseConfig = {
-  apiKey: "AIzaSyCjOEaY80cc4hdiHjNeSdkn3MpIjbOdAYs",
-  authDomain: "positive-dolphin-kwfkz.firebaseapp.com",
-  projectId: "positive-dolphin-kwfkz",
-  storageBucket: "positive-dolphin-kwfkz.firebasestorage.app",
-  messagingSenderId: "520082418585",
-  appId: "1:520082418585:web:c327d454828c81c82a0108"
-};
+import firebaseConfig from "../firebase-applet-config.json";
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
-// Initialize Firestore with the custom database ID
-export const db = getFirestore(app, "ai-studio-794b7df3-f8dd-41e8-a9c3-f0ccdcf5b602");
+// Initialize Firestore with the configured database ID
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, "test", "connection"));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("the client is offline")) {
+      console.error("Please check your Firebase configuration.");
+    }
+  }
+}
+testConnection();

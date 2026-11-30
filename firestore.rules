@@ -8,6 +8,10 @@ service cloud.firestore {
     }
 
     // Helper functions
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -17,7 +21,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return hasEmail() && (
+      return hasEmail() && request.auth.token.email_verified == true && (
         request.auth.token.email == 'ysir0184@gmail.com' ||
         request.auth.token.email == 'admin@sso.com' ||
         request.auth.token.email == 'fats@sso.com' ||
@@ -83,7 +87,7 @@ service cloud.firestore {
              data.goal is number &&
              data.collected is number &&
              (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 1000)) &&
-             (!('benefits' in data) || (data.benefits is list));
+             (!('benefits' in data) || (data.benefits is list && data.benefits.size() <= 50));
     }
 
     function isValidStructure(data) {
@@ -136,15 +140,16 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow list: if isAdmin();
-      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow create: if isSignedIn() && request.auth.uid == userId && 
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && 
                     isValidUser(incoming()) && 
                     (incoming().role == 'member' || (isBootstrappedAdmin() && incoming().role in ['admin', 'owner'])) &&
                     incoming().keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'role', 'tier']);
-      allow update: if isSignedIn() && (
-        (request.auth.uid == userId && incoming().role == existing().role && 
-          (!('tier' in incoming()) || (incoming().tier is string && incoming().tier.size() <= 100))
-        ) ||
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        (request.auth.uid == userId && incoming().uid == existing().uid && incoming().email == existing().email && (
+          incoming().role == existing().role ||
+          (isBootstrappedAdmin() && incoming().role in ['admin', 'owner'])
+        )) ||
         (isAdmin() && (
           (getEmailLower(existing()) != 'ysir0184@gmail.com' && 
             (!('role' in incoming()) || incoming().role in ['member', 'admin', 'owner']) &&
@@ -155,66 +160,66 @@ service cloud.firestore {
           )
         ))
       );
-      allow delete: if isAdmin() && getEmailLower(existing()) != 'ysir0184@gmail.com';
+      allow delete: if isAdmin() && isValidId(userId) && getEmailLower(existing()) != 'ysir0184@gmail.com';
     }
 
     match /songs/{songId} {
       allow read: if true;
-      allow create: if isAdmin() && isValidSong(incoming()) && 
+      allow create: if isAdmin() && isValidId(songId) && isValidSong(incoming()) && 
                     incoming().keys().hasAll(['title', 'artist', 'desc', 'audio']);
-      allow update: if isAdmin() && isValidSong(incoming());
-      allow delete: if isAdmin();
+      allow update: if isAdmin() && isValidId(songId) && isValidSong(incoming());
+      allow delete: if isAdmin() && isValidId(songId);
     }
 
     match /events/{eventId} {
       allow read: if true;
-      allow create: if isAdmin() && isValidEvent(incoming()) && 
+      allow create: if isAdmin() && isValidId(eventId) && isValidEvent(incoming()) && 
                     incoming().keys().hasAll(['nama', 'lokasi', 'date', 'time', 'deskripsi']);
-      allow update: if isAdmin() && isValidEvent(incoming());
-      allow delete: if isAdmin();
+      allow update: if isAdmin() && isValidId(eventId) && isValidEvent(incoming());
+      allow delete: if isAdmin() && isValidId(eventId);
     }
 
     match /products/{productId} {
       allow read: if true;
-      allow create: if isAdmin() && isValidProduct(incoming()) && 
+      allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && 
                     incoming().keys().hasAll(['nama', 'harga', 'desc', 'foto']);
-      allow update: if isAdmin() && isValidProduct(incoming());
-      allow delete: if isAdmin();
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow delete: if isAdmin() && isValidId(productId);
     }
 
     match /donations_config/{configId} {
       allow read: if true;
-      allow write: if isAdmin() && isValidDonation(incoming());
+      allow write: if isAdmin() && isValidId(configId) && isValidDonation(incoming());
     }
 
     match /structures/{memberId} {
       allow read: if true;
-      allow create, update: if isAdmin() && isValidStructure(incoming());
-      allow delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(memberId) && isValidStructure(incoming());
+      allow delete: if isAdmin() && isValidId(memberId);
     }
 
     match /legendary_members/{memberId} {
       allow read: if true;
-      allow create, update: if isAdmin() && isValidLegendaryMember(incoming());
-      allow delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(memberId) && isValidLegendaryMember(incoming());
+      allow delete: if isAdmin() && isValidId(memberId);
     }
 
     match /donators/{donatorId} {
       allow read: if true;
-      allow create, update: if isAdmin() && isValidDonator(incoming());
-      allow delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(donatorId) && isValidDonator(incoming());
+      allow delete: if isAdmin() && isValidId(donatorId);
     }
 
     match /policies/{policyId} {
       allow read: if true;
-      allow create, update: if isAdmin() && isValidSektePolicy(incoming());
-      allow delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(policyId) && isValidSektePolicy(incoming());
+      allow delete: if isAdmin() && isValidId(policyId);
     }
 
     match /official_links/{linkId} {
       allow read: if true;
-      allow create, update: if isAdmin() && isValidOfficialLink(incoming());
-      allow delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(linkId) && isValidOfficialLink(incoming());
+      allow delete: if isAdmin() && isValidId(linkId);
     }
   }
 }

@@ -20,6 +20,7 @@ const EVENTS_COLL = "events";
 const PRODUCTS_COLL = "products";
 const CONFIG_COLL = "donations_config";
 const USERS_COLL = "users";
+const ADMIN_EMAILS = ["ysir0184@gmail.com", "admin@sso.com", "fats@sso.com", "vollen@sso.com", "l@sso.com"];
 
 export enum OperationType {
   CREATE = 'create',
@@ -47,7 +48,7 @@ export interface FirestoreErrorInfo {
   }
 }
 
-// Helper to determine if we can connect to Firebase and throw structured error for AI Studio diagnostic engine
+// Helper to surface structured Firestore error info for diagnostics
 const handleFirebaseError = (method: string, err: any, opType: OperationType = OperationType.GET, path: string | null = null) => {
   const errInfo: FirestoreErrorInfo = {
     error: err instanceof Error ? err.message : String(err),
@@ -67,6 +68,70 @@ const handleFirebaseError = (method: string, err: any, opType: OperationType = O
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
 };
+
+// Check whether the currently authenticated Firebase user has admin privileges in Firestore rules
+async function canCurrentUserWriteAdmin(): Promise<boolean> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) return false;
+  const email = (fbUser.email || "").toLowerCase();
+  if (fbUser.emailVerified && ADMIN_EMAILS.includes(email)) {
+    return true;
+  }
+  try {
+    const userSnap = await getDoc(doc(db, USERS_COLL, fbUser.uid));
+    if (userSnap.exists()) {
+      const role = userSnap.data()?.role;
+      return role === "admin" || role === "owner";
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+// HELPER: Safe primitive coercion so Firestore Timestamps / missing fields never crash React render
+function toSafeString(val: unknown, fallback = ""): string {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === "string") return val;
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (typeof val === "object" && typeof (val as any).toDate === "function") {
+    try {
+      return (val as any).toDate().toISOString();
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
+function toSafeNumber(val: unknown, fallback = 0): number {
+  const num = Number(val);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function normalizeRole(val: unknown): "member" | "admin" | "owner" {
+  const r = toSafeString(val, "member").toLowerCase();
+  if (r === "owner") return "owner";
+  if (r === "admin") return "admin";
+  return "member";
+}
+
+function normalizeUser(raw: any, fallbackUid = ""): UserConfig {
+  const email = toSafeString(raw?.email, "");
+  let role = normalizeRole(raw?.role);
+  if (ADMIN_EMAILS.includes(email.toLowerCase()) && role === "member") {
+    role = "admin";
+  }
+  return {
+    uid: toSafeString(raw?.uid, fallbackUid),
+    email,
+    displayName: toSafeString(raw?.displayName, "Anonym"),
+    photoURL: toSafeString(raw?.photoURL, ""),
+    role,
+    tier: toSafeString(raw?.tier, role === "member" ? "Member Agung" : "Atmin Kehormatan"),
+    registeredAt: toSafeString(raw?.registeredAt, "")
+  };
+}
 
 // HELPER: Load local storage fallback
 function getLocalCache<T>(key: string, defaultVal: T): T {
@@ -96,15 +161,15 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
-      const uData = snap.data() as UserConfig;
-      const adminEmails = ["ysir0184@gmail.com", "admin@sso.com", "fats@sso.com", "vollen@sso.com", "l@sso.com"];
-      if (adminEmails.includes((uData.email || "").toLowerCase()) && uData.role !== "admin" && uData.role !== "owner") {
+      const rawData = snap.data();
+      const uData = normalizeUser(rawData, uid);
+      if (ADMIN_EMAILS.includes((uData.email || "").toLowerCase()) && rawData?.role !== "admin" && rawData?.role !== "owner") {
         uData.role = "admin";
-        uData.tier = "Atmin Kehormatan";
+        uData.tier = uData.tier || "Atmin Kehormatan";
         try {
           await setDoc(userRef, uData, { merge: true });
         } catch (setErr) {
-          console.warn("Failed to update user role in firestore:", setErr);
+          handleFirebaseError("getOrCreateUser", setErr, OperationType.WRITE, `${USERS_COLL}/${uid}`);
         }
       }
       // Sync list
@@ -118,15 +183,14 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
       let role: "member" | "admin" | "owner" = "member";
       let tier = "Member Agung";
       
-      const adminEmails = ["ysir0184@gmail.com", "admin@sso.com", "fats@sso.com", "vollen@sso.com", "l@sso.com"];
-      if (adminEmails.includes(email.toLowerCase())) {
+      if (ADMIN_EMAILS.includes(email.toLowerCase())) {
         role = "admin";
         tier = "Atmin Kehormatan";
       }
 
       const defaultUser: UserConfig = {
         uid,
-        email,
+        email: email || "",
         displayName: displayName || "Anonym",
         photoURL: photoURL || "",
         role,
@@ -144,23 +208,23 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
       return defaultUser;
     }
   } catch (err) {
-    handleFirebaseError("getOrCreateUser", err);
+    handleFirebaseError("getOrCreateUser", err, OperationType.GET, `${USERS_COLL}/${uid}`);
     
     // Local storage fallback for auth
     const defaultUser: UserConfig = {
       uid,
-      email,
+      email: email || "",
       displayName: displayName || "Anonym",
       photoURL: photoURL || "",
-      role: (email === "ysir0184@gmail.com") ? "admin" : "member",
-      tier: (email === "ysir0184@gmail.com") ? "Atmin Kehormatan" : "Member Agung",
+      role: ADMIN_EMAILS.includes((email || "").toLowerCase()) ? "admin" : "member",
+      tier: ADMIN_EMAILS.includes((email || "").toLowerCase()) ? "Atmin Kehormatan" : "Member Agung",
       registeredAt: new Date().toISOString()
     };
     
     const users = getLocalCache<UserConfig[]>("sso_users", []);
     const existing = users.find(u => u.uid === uid);
     if (existing) {
-      return existing;
+      return normalizeUser(existing, uid);
     } else {
       users.push(defaultUser);
       setLocalCache("sso_users", users);
@@ -170,18 +234,21 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
 }
 
 export async function fetchUsers(): Promise<UserConfig[]> {
+  if (!(await canCurrentUserWriteAdmin())) {
+    return getLocalCache<UserConfig[]>("sso_users", []).map(u => normalizeUser(u, u?.uid));
+  }
   try {
     const q = query(collection(db, USERS_COLL));
     const snap = await getDocs(q);
     const list: UserConfig[] = [];
     snap.forEach((docSnap) => {
-      list.push(docSnap.data() as UserConfig);
+      list.push(normalizeUser(docSnap.data(), docSnap.id));
     });
     setLocalCache("sso_users", list);
     return list;
   } catch (err) {
-    handleFirebaseError("fetchUsers", err);
-    return getLocalCache<UserConfig[]>("sso_users", []);
+    handleFirebaseError("fetchUsers", err, OperationType.LIST, USERS_COLL);
+    return getLocalCache<UserConfig[]>("sso_users", []).map(u => normalizeUser(u, u?.uid));
   }
 }
 
@@ -193,6 +260,10 @@ export async function updateUserRoleAndTier(uid: string, role: "member" | "admin
     users[idx].role = role;
     users[idx].tier = tier;
     setLocalCache("sso_users", users);
+  }
+
+  if (!(await canCurrentUserWriteAdmin())) {
+    return false;
   }
 
   try {
@@ -210,6 +281,10 @@ export async function deleteUser(uid: string): Promise<boolean> {
   const users = getLocalCache<UserConfig[]>("sso_users", []);
   const filtered = users.filter(u => u.uid !== uid);
   setLocalCache("sso_users", filtered);
+
+  if (!(await canCurrentUserWriteAdmin())) {
+    return false;
+  }
 
   try {
     const userRef = doc(db, USERS_COLL, uid);
@@ -237,50 +312,68 @@ export interface SeedingStatus {
 }
 
 let cachedSeedingStatus: SeedingStatus | null = null;
+let cachedSeedingStatusAt = 0;
+let seedingStatusInFlight: Promise<SeedingStatus> | null = null;
 
-export async function getSeedingStatusDoc(): Promise<SeedingStatus> {
-  if (cachedSeedingStatus) return cachedSeedingStatus;
-
-  const local = getLocalCache<SeedingStatus | null>("sso_seeding_status", null);
-  if (local) {
-    cachedSeedingStatus = local;
-    return local;
+export async function getSeedingStatusDoc(forceRefresh = false): Promise<SeedingStatus> {
+  const now = Date.now();
+  if (!forceRefresh && cachedSeedingStatus && now - cachedSeedingStatusAt < 5000) {
+    return cachedSeedingStatus;
+  }
+  if (!forceRefresh && seedingStatusInFlight) {
+    return seedingStatusInFlight;
   }
 
-  const docRef = doc(db, CONFIG_COLL, "seeding_status");
-  try {
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      const data = snap.data() as SeedingStatus;
-      cachedSeedingStatus = data;
-      setLocalCache("sso_seeding_status", data);
-      return data;
+  seedingStatusInFlight = (async () => {
+    const docRef = doc(db, CONFIG_COLL, "seeding_status");
+    try {
+      const snap = await getDoc(docRef);
+      if (snap.exists()) {
+        const data = snap.data() as SeedingStatus;
+        cachedSeedingStatus = data;
+        cachedSeedingStatusAt = Date.now();
+        setLocalCache("sso_seeding_status", data);
+        return data;
+      }
+    } catch (err) {
+      handleFirebaseError("getSeedingStatusDoc", err, OperationType.GET, `${CONFIG_COLL}/seeding_status`);
+      const local = getLocalCache<SeedingStatus | null>("sso_seeding_status", null);
+      if (local) return local;
     }
-  } catch (err) {
-    console.error("Error reading seeding status doc", err);
-  }
 
-  const defaultStatus: SeedingStatus = {
-    targetName: "SSO Seeding Standard - Do Not Delete",
-    goal: 0,
-    collected: 0
-  };
-  cachedSeedingStatus = defaultStatus;
-  setLocalCache("sso_seeding_status", defaultStatus);
-  return defaultStatus;
+    const defaultStatus: SeedingStatus = {
+      targetName: "SSO Seeding Standard - Do Not Delete",
+      goal: 0,
+      collected: 0
+    };
+    cachedSeedingStatus = defaultStatus;
+    cachedSeedingStatusAt = Date.now();
+    return defaultStatus;
+  })();
+
+  try {
+    return await seedingStatusInFlight;
+  } finally {
+    seedingStatusInFlight = null;
+  }
 }
 
 export async function markCollectionSeeded(key: keyof Omit<SeedingStatus, "targetName" | "goal" | "collected">): Promise<void> {
-  const current = await getSeedingStatusDoc();
+  if (!(await canCurrentUserWriteAdmin())) {
+    return;
+  }
+
+  const current = { ...(await getSeedingStatusDoc(true)) };
   current[key] = true;
-  cachedSeedingStatus = current;
-  setLocalCache("sso_seeding_status", current);
 
   const docRef = doc(db, CONFIG_COLL, "seeding_status");
   try {
-    await setDoc(docRef, current);
+    await setDoc(docRef, current, { merge: true });
+    cachedSeedingStatus = current;
+    cachedSeedingStatusAt = Date.now();
+    setLocalCache("sso_seeding_status", current);
   } catch (err) {
-    console.error(`Error marking ${key} as seeded in Firestore`, err);
+    handleFirebaseError("markCollectionSeeded", err, OperationType.WRITE, `${CONFIG_COLL}/seeding_status`);
   }
 }
 
@@ -292,11 +385,13 @@ export async function getSongs(): Promise<Song[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.songs) {
-        // Auto seed
-        await seedSongs();
-        await markCollectionSeeded("songs");
-        setLocalCache("sso_songs", initialSongs);
-        return initialSongs;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedSongs();
+          if (seeded) {
+            await markCollectionSeeded("songs");
+          }
+        }
+        return getLocalCache<Song[]>("sso_songs", initialSongs);
       }
       // Intentionally cleared
       setLocalCache("sso_songs", []);
@@ -304,11 +399,19 @@ export async function getSongs(): Promise<Song[]> {
     }
     const list: Song[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as Song);
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        title: toSafeString(d?.title, "Tanpa Judul"),
+        artist: toSafeString(d?.artist, "Anonim"),
+        desc: toSafeString(d?.desc, ""),
+        audio: toSafeString(d?.audio, ""),
+        createdAt: toSafeString(d?.createdAt, "")
+      });
     });
     setLocalCache("sso_songs", list);
     
-    // Auto-mark seeded if there are items in the database
+    // Auto-mark seeded if there are items in the database (only by an authenticated admin)
     const status = await getSeedingStatusDoc();
     if (!status.songs) {
       await markCollectionSeeded("songs");
@@ -316,7 +419,7 @@ export async function getSongs(): Promise<Song[]> {
     
     return list;
   } catch (err) {
-    handleFirebaseError("getSongs", err);
+    handleFirebaseError("getSongs", err, OperationType.LIST, SONGS_COLL);
     // Local fallback
     return getLocalCache<Song[]>("sso_songs", initialSongs);
   }
@@ -331,6 +434,10 @@ export async function addSong(song: Omit<Song, "id">): Promise<Song | null> {
   const updatedSongs = [newSong, ...currentSongs];
   setLocalCache("sso_songs", updatedSongs);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newSong;
+  }
+
   try {
     const docRef = await addDoc(collection(db, SONGS_COLL), {
       ...song,
@@ -343,8 +450,7 @@ export async function addSong(song: Omit<Song, "id">): Promise<Song | null> {
     setLocalCache("sso_songs", mapped);
     return realSong;
   } catch (err) {
-    handleFirebaseError("addSong", err);
-    // Return the locally added song so development/interaction continues flawlessly
+    handleFirebaseError("addSong", err, OperationType.CREATE, SONGS_COLL);
     return newSong;
   }
 }
@@ -355,12 +461,16 @@ export async function deleteSong(id: string): Promise<boolean> {
   const filtered = currentSongs.filter(s => s.id !== id);
   setLocalCache("sso_songs", filtered);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, SONGS_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteSong", err);
-    return true; // Return true because local cache handles it seamlessly
+    handleFirebaseError("deleteSong", err, OperationType.DELETE, `${SONGS_COLL}/${id}`);
+    return true;
   }
 }
 
@@ -369,16 +479,20 @@ export async function updateSong(id: string, updateData: Partial<Song>): Promise
   const mapped = currentSongs.map(s => s.id === id ? { ...s, ...updateData } as Song : s);
   setLocalCache("sso_songs", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, SONGS_COLL, id), updateData);
     return true;
   } catch (err) {
-    handleFirebaseError("updateSong", err);
+    handleFirebaseError("updateSong", err, OperationType.UPDATE, `${SONGS_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedSongs() {
+async function seedSongs(): Promise<boolean> {
   try {
     for (const song of initialSongs) {
       const { id, ...data } = song;
@@ -387,9 +501,11 @@ async function seedSongs() {
         createdAt: new Date().toISOString()
       });
     }
-    console.log("Songs seeded successfully");
+    setLocalCache("sso_songs", initialSongs);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedSongs", err);
+    handleFirebaseError("seedSongs", err, OperationType.WRITE, SONGS_COLL);
+    return false;
   }
 }
 
@@ -401,10 +517,13 @@ export async function getEvents(): Promise<EventItem[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.events) {
-        await seedEvents();
-        await markCollectionSeeded("events");
-        setLocalCache("sso_events", initialEvents);
-        return initialEvents;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedEvents();
+          if (seeded) {
+            await markCollectionSeeded("events");
+          }
+        }
+        return getLocalCache<EventItem[]>("sso_events", initialEvents);
       }
       // Intentionally cleared
       setLocalCache("sso_events", []);
@@ -412,7 +531,16 @@ export async function getEvents(): Promise<EventItem[]> {
     }
     const list: EventItem[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as EventItem);
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        nama: toSafeString(d?.nama, "Acara Sekte"),
+        lokasi: toSafeString(d?.lokasi, "-"),
+        date: toSafeString(d?.date, ""),
+        time: toSafeString(d?.time, "00:00"),
+        deskripsi: toSafeString(d?.deskripsi, ""),
+        createdAt: toSafeString(d?.createdAt, "")
+      });
     });
     setLocalCache("sso_events", list);
 
@@ -424,7 +552,7 @@ export async function getEvents(): Promise<EventItem[]> {
 
     return list;
   } catch (err) {
-    handleFirebaseError("getEvents", err);
+    handleFirebaseError("getEvents", err, OperationType.LIST, EVENTS_COLL);
     return getLocalCache<EventItem[]>("sso_events", initialEvents);
   }
 }
@@ -435,6 +563,10 @@ export async function addEvent(event: Omit<EventItem, "id">): Promise<EventItem 
 
   const currentEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
   setLocalCache("sso_events", [...currentEvents, newEvent]);
+
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newEvent;
+  }
 
   try {
     const docRef = await addDoc(collection(db, EVENTS_COLL), {
@@ -447,7 +579,7 @@ export async function addEvent(event: Omit<EventItem, "id">): Promise<EventItem 
     setLocalCache("sso_events", mapped);
     return realEvent;
   } catch (err) {
-    handleFirebaseError("addEvent", err);
+    handleFirebaseError("addEvent", err, OperationType.CREATE, EVENTS_COLL);
     return newEvent;
   }
 }
@@ -456,11 +588,15 @@ export async function deleteEvent(id: string): Promise<boolean> {
   const currentEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
   setLocalCache("sso_events", currentEvents.filter(e => e.id !== id));
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, EVENTS_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteEvent", err);
+    handleFirebaseError("deleteEvent", err, OperationType.DELETE, `${EVENTS_COLL}/${id}`);
     return true;
   }
 }
@@ -470,16 +606,20 @@ export async function updateEvent(id: string, updateData: Partial<EventItem>): P
   const mapped = currentEvents.map(e => e.id === id ? { ...e, ...updateData } as EventItem : e);
   setLocalCache("sso_events", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, EVENTS_COLL, id), updateData);
     return true;
   } catch (err) {
-    handleFirebaseError("updateEvent", err);
+    handleFirebaseError("updateEvent", err, OperationType.UPDATE, `${EVENTS_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedEvents() {
+async function seedEvents(): Promise<boolean> {
   try {
     for (const ev of initialEvents) {
       const { id, ...data } = ev;
@@ -488,9 +628,11 @@ async function seedEvents() {
         createdAt: new Date().toISOString()
       });
     }
-    console.log("Events seeded successfully");
+    setLocalCache("sso_events", initialEvents);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedEvents", err);
+    handleFirebaseError("seedEvents", err, OperationType.WRITE, EVENTS_COLL);
+    return false;
   }
 }
 
@@ -502,10 +644,13 @@ export async function getProducts(): Promise<ProductItem[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.products) {
-        await seedProducts();
-        await markCollectionSeeded("products");
-        setLocalCache("sso_products", initialProducts);
-        return initialProducts;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedProducts();
+          if (seeded) {
+            await markCollectionSeeded("products");
+          }
+        }
+        return getLocalCache<ProductItem[]>("sso_products", initialProducts);
       }
       // Intentionally cleared
       setLocalCache("sso_products", []);
@@ -513,7 +658,15 @@ export async function getProducts(): Promise<ProductItem[]> {
     }
     const list: ProductItem[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as ProductItem);
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        nama: toSafeString(d?.nama, "Produk Sekte"),
+        harga: typeof d?.harga === "number" ? toSafeNumber(d.harga, 0) : toSafeString(d?.harga, "Disesuaikan"),
+        desc: toSafeString(d?.desc, ""),
+        foto: toSafeString(d?.foto, ""),
+        createdAt: toSafeString(d?.createdAt, "")
+      });
     });
     setLocalCache("sso_products", list);
 
@@ -525,7 +678,7 @@ export async function getProducts(): Promise<ProductItem[]> {
 
     return list;
   } catch (err) {
-    handleFirebaseError("getProducts", err);
+    handleFirebaseError("getProducts", err, OperationType.LIST, PRODUCTS_COLL);
     return getLocalCache<ProductItem[]>("sso_products", initialProducts);
   }
 }
@@ -536,6 +689,10 @@ export async function addProduct(prod: Omit<ProductItem, "id">): Promise<Product
 
   const currentProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
   setLocalCache("sso_products", [newProd, ...currentProds]);
+
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newProd;
+  }
 
   try {
     const docRef = await addDoc(collection(db, PRODUCTS_COLL), {
@@ -548,7 +705,7 @@ export async function addProduct(prod: Omit<ProductItem, "id">): Promise<Product
     setLocalCache("sso_products", mapped);
     return realProd;
   } catch (err) {
-    handleFirebaseError("addProduct", err);
+    handleFirebaseError("addProduct", err, OperationType.CREATE, PRODUCTS_COLL);
     return newProd;
   }
 }
@@ -563,11 +720,15 @@ export async function updateProduct(id: string, prod: Partial<ProductItem>): Pro
   });
   setLocalCache("sso_products", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, PRODUCTS_COLL, id), prod);
     return true;
   } catch (err) {
-    handleFirebaseError("updateProduct", err);
+    handleFirebaseError("updateProduct", err, OperationType.UPDATE, `${PRODUCTS_COLL}/${id}`);
     return true;
   }
 }
@@ -576,16 +737,20 @@ export async function deleteProduct(id: string): Promise<boolean> {
   const currentProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
   setLocalCache("sso_products", currentProds.filter(p => p.id !== id));
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, PRODUCTS_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteProduct", err);
+    handleFirebaseError("deleteProduct", err, OperationType.DELETE, `${PRODUCTS_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedProducts() {
+async function seedProducts(): Promise<boolean> {
   try {
     for (const prod of initialProducts) {
       const { id, ...data } = prod;
@@ -594,9 +759,11 @@ async function seedProducts() {
         createdAt: new Date().toISOString()
       });
     }
-    console.log("Products seeded successfully");
+    setLocalCache("sso_products", initialProducts);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedProducts", err);
+    handleFirebaseError("seedProducts", err, OperationType.WRITE, PRODUCTS_COLL);
+    return false;
   }
 }
 
@@ -606,29 +773,46 @@ export async function getDonationConfig(): Promise<DonationConfig> {
   try {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
-      const data = snap.data() as DonationConfig;
+      const raw = snap.data();
+      const data: DonationConfig = {
+        targetName: toSafeString(raw?.targetName, initialDonation.targetName),
+        goal: toSafeNumber(raw?.goal, initialDonation.goal),
+        collected: toSafeNumber(raw?.collected, initialDonation.collected),
+        adminPasscode: toSafeString(raw?.adminPasscode, initialDonation.adminPasscode || "Aze15f&%&"),
+        paymentLink: toSafeString(raw?.paymentLink, initialDonation.paymentLink || ""),
+        benefits: Array.isArray(raw?.benefits)
+          ? raw.benefits.map((b: unknown) => toSafeString(b, "")).filter(Boolean)
+          : initialDonation.benefits
+      };
       setLocalCache("sso_donation_config", data);
       return data;
     } else {
-      await setDoc(docRef, initialDonation);
-      setLocalCache("sso_donation_config", initialDonation);
-      return initialDonation;
+      if (await canCurrentUserWriteAdmin()) {
+        await setDoc(docRef, initialDonation);
+        setLocalCache("sso_donation_config", initialDonation);
+      }
+      return getLocalCache<DonationConfig>("sso_donation_config", initialDonation);
     }
   } catch (err) {
-    handleFirebaseError("getDonationConfig", err);
+    handleFirebaseError("getDonationConfig", err, OperationType.GET, `${CONFIG_COLL}/global_config`);
     return getLocalCache<DonationConfig>("sso_donation_config", initialDonation);
   }
 }
 
 export async function updateDonationConfig(config: DonationConfig): Promise<boolean> {
   setLocalCache("sso_donation_config", config);
+
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   const docRef = doc(db, CONFIG_COLL, "global_config");
   try {
     await setDoc(docRef, config);
     return true;
   } catch (err) {
-    handleFirebaseError("updateDonationConfig", err);
-    return true; // Always return true so UI handles it flawlessly via localStorage sync
+    handleFirebaseError("updateDonationConfig", err, OperationType.WRITE, `${CONFIG_COLL}/global_config`);
+    return true;
   }
 }
 
@@ -642,10 +826,13 @@ export async function getStructures(): Promise<StructureMember[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.structures) {
-        await seedStructures();
-        await markCollectionSeeded("structures");
-        setLocalCache("sso_structures", originalMembers);
-        return originalMembers;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedStructures();
+          if (seeded) {
+            await markCollectionSeeded("structures");
+          }
+        }
+        return getLocalCache<StructureMember[]>("sso_structures", originalMembers);
       }
       // Intentionally cleared
       setLocalCache("sso_structures", []);
@@ -653,7 +840,19 @@ export async function getStructures(): Promise<StructureMember[]> {
     }
     const list: StructureMember[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as StructureMember);
+      const d = docSnap.data();
+      const name = toSafeString(d?.name, "Pengurus");
+      list.push({
+        id: docSnap.id,
+        name,
+        avatar: toSafeString(d?.avatar, name.substring(0, 2).toUpperCase() || "SS"),
+        role: toSafeString(d?.role, "Member"),
+        title: toSafeString(d?.title, ""),
+        desc: toSafeString(d?.desc, ""),
+        color: toSafeString(d?.color, "from-slate-500 to-slate-600"),
+        badgeColor: toSafeString(d?.badgeColor, "bg-slate-500/10 text-slate-400 border-slate-500/20"),
+        order: toSafeNumber(d?.order, 0)
+      });
     });
     list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     setLocalCache("sso_structures", list);
@@ -666,7 +865,7 @@ export async function getStructures(): Promise<StructureMember[]> {
 
     return list;
   } catch (err) {
-    handleFirebaseError("getStructures", err);
+    handleFirebaseError("getStructures", err, OperationType.LIST, STRUCTURES_COLL);
     return getLocalCache<StructureMember[]>("sso_structures", originalMembers);
   }
 }
@@ -678,6 +877,10 @@ export async function addStructure(member: Omit<StructureMember, "id">): Promise
   const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
   setLocalCache("sso_structures", [...currentList, newMember]);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newMember;
+  }
+
   try {
     const docRef = await addDoc(collection(db, STRUCTURES_COLL), {
       ...member,
@@ -686,7 +889,7 @@ export async function addStructure(member: Omit<StructureMember, "id">): Promise
     const realMember = { ...newMember, id: docRef.id };
     return realMember;
   } catch (err) {
-    handleFirebaseError("addStructure", err);
+    handleFirebaseError("addStructure", err, OperationType.CREATE, STRUCTURES_COLL);
     return newMember;
   }
 }
@@ -696,11 +899,15 @@ export async function updateStructure(id: string, member: Partial<StructureMembe
   const mapped = currentList.map(m => m.id === id ? { ...m, ...member } as StructureMember : m);
   setLocalCache("sso_structures", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, STRUCTURES_COLL, id), member);
     return true;
   } catch (err) {
-    handleFirebaseError("updateStructure", err);
+    handleFirebaseError("updateStructure", err, OperationType.UPDATE, `${STRUCTURES_COLL}/${id}`);
     return true;
   }
 }
@@ -709,16 +916,20 @@ export async function deleteStructure(id: string): Promise<boolean> {
   const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
   setLocalCache("sso_structures", currentList.filter(m => m.id !== id));
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, STRUCTURES_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteStructure", err);
+    handleFirebaseError("deleteStructure", err, OperationType.DELETE, `${STRUCTURES_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedStructures() {
+async function seedStructures(): Promise<boolean> {
   try {
     let order = 1;
     for (const member of originalMembers) {
@@ -734,9 +945,11 @@ async function seedStructures() {
         order: order++
       });
     }
-    console.log("Structures seeded successfully");
+    setLocalCache("sso_structures", originalMembers);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedStructures", err);
+    handleFirebaseError("seedStructures", err, OperationType.WRITE, STRUCTURES_COLL);
+    return false;
   }
 }
 
@@ -750,10 +963,13 @@ export async function getLegendaryMembers(): Promise<LegendaryMember[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.legendary) {
-        await seedLegendaryMembers();
-        await markCollectionSeeded("legendary");
-        setLocalCache("sso_legendary", originalAgungMembers);
-        return originalAgungMembers;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedLegendaryMembers();
+          if (seeded) {
+            await markCollectionSeeded("legendary");
+          }
+        }
+        return getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
       }
       // Intentionally cleared
       setLocalCache("sso_legendary", []);
@@ -761,7 +977,20 @@ export async function getLegendaryMembers(): Promise<LegendaryMember[]> {
     }
     const list: LegendaryMember[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as LegendaryMember);
+      const d = docSnap.data();
+      const name = toSafeString(d?.name, "Legenda");
+      list.push({
+        id: docSnap.id,
+        name,
+        avatar: toSafeString(d?.avatar, name.substring(0, 2).toUpperCase() || "LG"),
+        tier: toSafeString(d?.tier, "LEGEND"),
+        tagline: toSafeString(d?.tagline, ""),
+        since: toSafeString(d?.since, "-"),
+        rank: toSafeString(d?.rank, "Legenda"),
+        color: toSafeString(d?.color, "from-rose-500 to-red-600"),
+        glowColor: toSafeString(d?.glowColor, "rgba(244, 63, 94, 0.4)"),
+        order: toSafeNumber(d?.order, 0)
+      });
     });
     list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     setLocalCache("sso_legendary", list);
@@ -774,7 +1003,7 @@ export async function getLegendaryMembers(): Promise<LegendaryMember[]> {
 
     return list;
   } catch (err) {
-    handleFirebaseError("getLegendaryMembers", err);
+    handleFirebaseError("getLegendaryMembers", err, OperationType.LIST, LEGENDARY_COLL);
     return getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
   }
 }
@@ -786,6 +1015,10 @@ export async function addLegendaryMember(member: Omit<LegendaryMember, "id">): P
   const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
   setLocalCache("sso_legendary", [...currentList, newMember]);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newMember;
+  }
+
   try {
     const docRef = await addDoc(collection(db, LEGENDARY_COLL), {
       ...member,
@@ -794,7 +1027,7 @@ export async function addLegendaryMember(member: Omit<LegendaryMember, "id">): P
     const realMember = { ...newMember, id: docRef.id };
     return realMember;
   } catch (err) {
-    handleFirebaseError("addLegendaryMember", err);
+    handleFirebaseError("addLegendaryMember", err, OperationType.CREATE, LEGENDARY_COLL);
     return newMember;
   }
 }
@@ -804,11 +1037,15 @@ export async function updateLegendaryMember(id: string, member: Partial<Legendar
   const mapped = currentList.map(m => m.id === id ? { ...m, ...member } as LegendaryMember : m);
   setLocalCache("sso_legendary", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, LEGENDARY_COLL, id), member);
     return true;
   } catch (err) {
-    handleFirebaseError("updateLegendaryMember", err);
+    handleFirebaseError("updateLegendaryMember", err, OperationType.UPDATE, `${LEGENDARY_COLL}/${id}`);
     return true;
   }
 }
@@ -817,16 +1054,20 @@ export async function deleteLegendaryMember(id: string): Promise<boolean> {
   const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
   setLocalCache("sso_legendary", currentList.filter(m => m.id !== id));
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, LEGENDARY_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteLegendaryMember", err);
+    handleFirebaseError("deleteLegendaryMember", err, OperationType.DELETE, `${LEGENDARY_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedLegendaryMembers() {
+async function seedLegendaryMembers(): Promise<boolean> {
   try {
     let order = 1;
     for (const member of originalAgungMembers) {
@@ -843,9 +1084,11 @@ async function seedLegendaryMembers() {
         order: order++
       });
     }
-    console.log("Legendary members seeded successfully");
+    setLocalCache("sso_legendary", originalAgungMembers);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedLegendaryMembers", err);
+    handleFirebaseError("seedLegendaryMembers", err, OperationType.WRITE, LEGENDARY_COLL);
+    return false;
   }
 }
 
@@ -898,10 +1141,13 @@ export async function getDonators(): Promise<Donator[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.donators) {
-        await seedDonators();
-        await markCollectionSeeded("donators");
-        setLocalCache("sso_donators", initialDonators);
-        return initialDonators;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedDonators();
+          if (seeded) {
+            await markCollectionSeeded("donators");
+          }
+        }
+        return getLocalCache<Donator[]>("sso_donators", initialDonators);
       }
       // Intentionally cleared
       setLocalCache("sso_donators", []);
@@ -909,7 +1155,15 @@ export async function getDonators(): Promise<Donator[]> {
     }
     const list: Donator[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as Donator);
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        name: toSafeString(d?.name, "Donatur"),
+        amount: toSafeNumber(d?.amount, 0),
+        message: toSafeString(d?.message, ""),
+        date: toSafeString(d?.date, ""),
+        createdAt: toSafeString(d?.createdAt, "")
+      });
     });
     // Sort by amount desc (leaderboard!)
     list.sort((a, b) => b.amount - a.amount);
@@ -923,7 +1177,7 @@ export async function getDonators(): Promise<Donator[]> {
 
     return list;
   } catch (err) {
-    handleFirebaseError("getDonators", err);
+    handleFirebaseError("getDonators", err, OperationType.LIST, DONATORS_COLL);
     return getLocalCache<Donator[]>("sso_donators", initialDonators);
   }
 }
@@ -934,6 +1188,10 @@ export async function addDonator(donator: Omit<Donator, "id">): Promise<Donator>
   current.push(newDonator);
   setLocalCache("sso_donators", current);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newDonator;
+  }
+
   try {
     const docRef = await addDoc(collection(db, DONATORS_COLL), {
       ...donator,
@@ -941,7 +1199,7 @@ export async function addDonator(donator: Omit<Donator, "id">): Promise<Donator>
     });
     return { ...donator, id: docRef.id };
   } catch (err) {
-    handleFirebaseError("addDonator", err);
+    handleFirebaseError("addDonator", err, OperationType.CREATE, DONATORS_COLL);
     return newDonator;
   }
 }
@@ -951,11 +1209,15 @@ export async function updateDonator(id: string, updateData: Partial<Donator>): P
   const mapped = current.map(d => d.id === id ? { ...d, ...updateData } : d);
   setLocalCache("sso_donators", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, DONATORS_COLL, id), updateData);
     return true;
   } catch (err) {
-    handleFirebaseError("updateDonator", err);
+    handleFirebaseError("updateDonator", err, OperationType.UPDATE, `${DONATORS_COLL}/${id}`);
     return true;
   }
 }
@@ -964,16 +1226,20 @@ export async function deleteDonator(id: string): Promise<boolean> {
   const current = getLocalCache<Donator[]>("sso_donators", initialDonators);
   setLocalCache("sso_donators", current.filter(d => d.id !== id));
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, DONATORS_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteDonator", err);
+    handleFirebaseError("deleteDonator", err, OperationType.DELETE, `${DONATORS_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedDonators() {
+async function seedDonators(): Promise<boolean> {
   try {
     for (const d of initialDonators) {
       await setDoc(doc(db, DONATORS_COLL, d.id), {
@@ -984,8 +1250,11 @@ async function seedDonators() {
         createdAt: new Date().toISOString()
       });
     }
+    setLocalCache("sso_donators", initialDonators);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedDonators", err);
+    handleFirebaseError("seedDonators", err, OperationType.WRITE, DONATORS_COLL);
+    return false;
   }
 }
 
@@ -996,10 +1265,13 @@ export async function getSektePolicies(): Promise<SektePolicy[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.policies) {
-        await seedPolicies();
-        await markCollectionSeeded("policies");
-        setLocalCache("sso_policies", initialPolicies);
-        return initialPolicies;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedPolicies();
+          if (seeded) {
+            await markCollectionSeeded("policies");
+          }
+        }
+        return getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
       }
       // Intentionally cleared
       setLocalCache("sso_policies", []);
@@ -1007,7 +1279,14 @@ export async function getSektePolicies(): Promise<SektePolicy[]> {
     }
     const list: SektePolicy[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as SektePolicy);
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        number: toSafeString(d?.number, "00."),
+        title: toSafeString(d?.title, "Kebijakan"),
+        content: toSafeString(d?.content, ""),
+        createdAt: toSafeString(d?.createdAt, "")
+      });
     });
     // Sort by number
     list.sort((a, b) => a.number.localeCompare(b.number));
@@ -1021,7 +1300,7 @@ export async function getSektePolicies(): Promise<SektePolicy[]> {
 
     return list;
   } catch (err) {
-    handleFirebaseError("getSektePolicies", err);
+    handleFirebaseError("getSektePolicies", err, OperationType.LIST, POLICIES_COLL);
     return getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
   }
 }
@@ -1032,6 +1311,10 @@ export async function addSektePolicy(policy: Omit<SektePolicy, "id">): Promise<S
   current.push(newPolicy);
   setLocalCache("sso_policies", current);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newPolicy;
+  }
+
   try {
     const docRef = await addDoc(collection(db, POLICIES_COLL), {
       ...policy,
@@ -1039,7 +1322,7 @@ export async function addSektePolicy(policy: Omit<SektePolicy, "id">): Promise<S
     });
     return { ...policy, id: docRef.id };
   } catch (err) {
-    handleFirebaseError("addSektePolicy", err);
+    handleFirebaseError("addSektePolicy", err, OperationType.CREATE, POLICIES_COLL);
     return newPolicy;
   }
 }
@@ -1049,11 +1332,15 @@ export async function updateSektePolicy(id: string, updateData: Partial<SektePol
   const mapped = current.map(p => p.id === id ? { ...p, ...updateData } : p);
   setLocalCache("sso_policies", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, POLICIES_COLL, id), updateData);
     return true;
   } catch (err) {
-    handleFirebaseError("updateSektePolicy", err);
+    handleFirebaseError("updateSektePolicy", err, OperationType.UPDATE, `${POLICIES_COLL}/${id}`);
     return true;
   }
 }
@@ -1062,16 +1349,20 @@ export async function deleteSektePolicy(id: string): Promise<boolean> {
   const current = getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
   setLocalCache("sso_policies", current.filter(p => p.id !== id));
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, POLICIES_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteSektePolicy", err);
+    handleFirebaseError("deleteSektePolicy", err, OperationType.DELETE, `${POLICIES_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedPolicies() {
+async function seedPolicies(): Promise<boolean> {
   try {
     for (const p of initialPolicies) {
       await setDoc(doc(db, POLICIES_COLL, p.id), {
@@ -1081,8 +1372,11 @@ async function seedPolicies() {
         createdAt: new Date().toISOString()
       });
     }
+    setLocalCache("sso_policies", initialPolicies);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedPolicies", err);
+    handleFirebaseError("seedPolicies", err, OperationType.WRITE, POLICIES_COLL);
+    return false;
   }
 }
 
@@ -1096,10 +1390,13 @@ export async function getOfficialLinks(): Promise<OfficialLink[]> {
     if (snap.empty) {
       const status = await getSeedingStatusDoc();
       if (!status.links) {
-        await seedOfficialLinks();
-        await markCollectionSeeded("links");
-        setLocalCache("sso_official_links", initialOfficialLinks);
-        return initialOfficialLinks;
+        if (await canCurrentUserWriteAdmin()) {
+          const seeded = await seedOfficialLinks();
+          if (seeded) {
+            await markCollectionSeeded("links");
+          }
+        }
+        return getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
       }
       // Intentionally cleared
       setLocalCache("sso_official_links", []);
@@ -1107,7 +1404,15 @@ export async function getOfficialLinks(): Promise<OfficialLink[]> {
     }
     const list: OfficialLink[] = [];
     snap.forEach((docSnap) => {
-      list.push({ id: docSnap.id, ...docSnap.data() } as OfficialLink);
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        title: toSafeString(d?.title, "Tautan"),
+        url: toSafeString(d?.url, "#"),
+        desc: toSafeString(d?.desc, ""),
+        badge: toSafeString(d?.badge, "URL"),
+        createdAt: toSafeString(d?.createdAt, "")
+      });
     });
     setLocalCache("sso_official_links", list);
 
@@ -1119,7 +1424,7 @@ export async function getOfficialLinks(): Promise<OfficialLink[]> {
 
     return list;
   } catch (err) {
-    handleFirebaseError("getOfficialLinks", err);
+    handleFirebaseError("getOfficialLinks", err, OperationType.LIST, OFFICIAL_LINKS_COLL);
     return getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
   }
 }
@@ -1129,6 +1434,10 @@ export async function addOfficialLink(link: Omit<OfficialLink, "id">): Promise<O
   const current = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
   current.push(newLink);
   setLocalCache("sso_official_links", current);
+
+  if (!(await canCurrentUserWriteAdmin())) {
+    return newLink;
+  }
 
   try {
     const docRef = await addDoc(collection(db, OFFICIAL_LINKS_COLL), {
@@ -1140,7 +1449,7 @@ export async function addOfficialLink(link: Omit<OfficialLink, "id">): Promise<O
     setLocalCache("sso_official_links", latest.map(l => l.id === newLink.id ? saved : l));
     return saved;
   } catch (err) {
-    handleFirebaseError("addOfficialLink", err);
+    handleFirebaseError("addOfficialLink", err, OperationType.CREATE, OFFICIAL_LINKS_COLL);
     return newLink;
   }
 }
@@ -1150,11 +1459,15 @@ export async function updateOfficialLink(id: string, updateData: Partial<Officia
   const mapped = current.map(l => l.id === id ? { ...l, ...updateData } as OfficialLink : l);
   setLocalCache("sso_official_links", mapped);
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await updateDoc(doc(db, OFFICIAL_LINKS_COLL, id), updateData);
     return true;
   } catch (err) {
-    handleFirebaseError("updateOfficialLink", err);
+    handleFirebaseError("updateOfficialLink", err, OperationType.UPDATE, `${OFFICIAL_LINKS_COLL}/${id}`);
     return true;
   }
 }
@@ -1163,16 +1476,20 @@ export async function deleteOfficialLink(id: string): Promise<boolean> {
   const current = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
   setLocalCache("sso_official_links", current.filter(l => l.id !== id));
 
+  if (!(await canCurrentUserWriteAdmin())) {
+    return true;
+  }
+
   try {
     await deleteDoc(doc(db, OFFICIAL_LINKS_COLL, id));
     return true;
   } catch (err) {
-    handleFirebaseError("deleteOfficialLink", err);
+    handleFirebaseError("deleteOfficialLink", err, OperationType.DELETE, `${OFFICIAL_LINKS_COLL}/${id}`);
     return true;
   }
 }
 
-async function seedOfficialLinks() {
+async function seedOfficialLinks(): Promise<boolean> {
   try {
     for (const link of initialOfficialLinks) {
       await setDoc(doc(db, OFFICIAL_LINKS_COLL, link.id), {
@@ -1183,8 +1500,10 @@ async function seedOfficialLinks() {
         createdAt: new Date().toISOString()
       });
     }
+    setLocalCache("sso_official_links", initialOfficialLinks);
+    return true;
   } catch (err) {
-    handleFirebaseError("seedOfficialLinks", err);
+    handleFirebaseError("seedOfficialLinks", err, OperationType.WRITE, OFFICIAL_LINKS_COLL);
+    return false;
   }
 }
-

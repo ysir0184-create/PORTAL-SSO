@@ -76,7 +76,7 @@ import {
   deleteOfficialLink
 } from "./firebaseService";
 import { Song, EventItem, ProductItem, DonationConfig, UserConfig, StructureMember, LegendaryMember, Donator, SektePolicy, OfficialLink } from "./types";
-import { originalMembers, originalAgungMembers, changelogs } from "./initialData";
+import { originalMembers, originalAgungMembers, changelogs, APP_VERSION, APP_UPDATED_AT } from "./initialData";
 
 const COLOR_PRESETS_STRUCTURE = [
   {
@@ -335,15 +335,26 @@ export default function App() {
             fbUser.photoURL || ""
           );
           setCurrentUser(profile);
-          triggerNotification(`Selamat datang kembali, ${profile.displayName}!`, "success");
+          triggerNotification(`Selamat datang kembali, ${profile.displayName || "Member"}!`, "success");
         } catch (err) {
           console.error("Auth sync error", err);
         }
       } else {
-        const savedGuest = localStorage.getItem("sso_guest_user");
-        if (savedGuest) {
-          setCurrentUser(JSON.parse(savedGuest));
-        } else {
+        try {
+          const savedGuest = localStorage.getItem("sso_guest_user");
+          if (savedGuest) {
+            const parsed = JSON.parse(savedGuest);
+            if (parsed && typeof parsed === "object" && parsed.uid) {
+              setCurrentUser(parsed);
+            } else {
+              localStorage.removeItem("sso_guest_user");
+              setCurrentUser(null);
+            }
+          } else {
+            setCurrentUser(null);
+          }
+        } catch {
+          localStorage.removeItem("sso_guest_user");
           setCurrentUser(null);
         }
       }
@@ -383,22 +394,25 @@ export default function App() {
       const dbLinks = await getOfficialLinks();
       setOfficialLinks(dbLinks);
 
-      // Preload to inputs
-      setEditDonationTitle(dbDonation.targetName);
-      setEditDonationGoal(dbDonation.goal.toString());
-      setEditDonationCollected(dbDonation.collected.toString());
+      // Preload to inputs safely
+      setEditDonationTitle(dbDonation.targetName || "");
+      setEditDonationGoal(String(dbDonation.goal ?? 0));
+      setEditDonationCollected(String(dbDonation.collected ?? 0));
       setEditDonationPaymentLink(dbDonation.paymentLink || "https://link.dana.id/minta?full_url=https://qr.dana.id/v1/281012012024052469157819");
-      setEditDonationBenefitsText((dbDonation.benefits || [
-        "Nickname Anda diabadikan selamanya di jajaran Donatur Utama.",
-        "Free Slai Olai Strawberry jika dikirim langsung ke kos Atmin Fats.",
-        "Hak Istimewa merequest lagu prioritas paling diutamakan.",
-        "Mendapatkan pahala dan tabungan surga portal."
-      ]).join("\n"));
+      const safeBenefits = Array.isArray(dbDonation.benefits) && dbDonation.benefits.length > 0
+        ? dbDonation.benefits
+        : [
+            "Nickname Anda diabadikan selamanya di jajaran Donatur Utama.",
+            "Free Slai Olai Strawberry jika dikirim langsung ke kos Atmin Fats.",
+            "Hak Istimewa merequest lagu prioritas paling diutamakan.",
+            "Mendapatkan pahala dan tabungan surga portal."
+          ];
+      setEditDonationBenefitsText(safeBenefits.join("\n"));
       setEditAdminPasscode(dbDonation.adminPasscode || "Aze15f&%&");
 
-      if (currentUser?.role === "admin" || currentUser?.role === "owner" || currentUser?.email === "ysir0184@gmail.com") {
+      if (currentUser?.role === "admin" || currentUser?.role === "owner" || currentUser?.email?.toLowerCase() === "ysir0184@gmail.com") {
         const users = await fetchUsers();
-        setAllRegisteredUsers(users);
+        setAllRegisteredUsers(Array.isArray(users) ? users : []);
       }
     } catch (err) {
       console.error("Failed to fetch databases", err);
@@ -511,14 +525,11 @@ export default function App() {
   // --- Auth Handlers ---
   const handleGoogleSignIn = async () => {
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const user = result.user;
-      const profile = await getOrCreateUser(user.uid, user.email || "", user.displayName || "", user.photoURL || "");
-      setCurrentUser(profile);
-      triggerNotification(`Sukses masuk sebagai ${profile.displayName}!`, "success");
+      await signInWithPopup(auth, googleProvider);
+      // onAuthStateChanged handles profile loading & notification cleanly without racing
     } catch (err: any) {
       console.warn("Iframe/Popup Google signin blocked.", err);
-      triggerNotification("Iframe memblokir Google popup popup. Coba Mode Masuk Instan!", "info");
+      triggerNotification("Iframe memblokir Google popup. Coba Mode Masuk Instan!", "info");
       setShowGuestModal(true);
     }
   };
@@ -643,10 +654,10 @@ export default function App() {
 
   const handleEditSongClick = (song: Song) => {
     setEditSongId(song.id);
-    setNewSongTitle(song.title);
-    setNewSongArtist(song.artist);
-    setNewSongDesc(song.desc);
-    setNewSongAudioUrl(song.audio.startsWith("data:") ? "" : song.audio);
+    setNewSongTitle(song.title || "");
+    setNewSongArtist(song.artist || "");
+    setNewSongDesc(song.desc || "");
+    setNewSongAudioUrl((song.audio || "").startsWith("data:") ? "" : (song.audio || ""));
     setNewSongAudioFile(null);
     triggerNotification("Informasi lagu dimuat ke formulir.", "info");
   };
@@ -1321,7 +1332,7 @@ export default function App() {
       style: "currency",
       currency: "IDR",
       minimumFractionDigits: 0
-    }).format(num);
+    }).format(Number(num) || 0);
   };
 
   const formatDuration = (sec: number) => {
@@ -1445,12 +1456,14 @@ export default function App() {
                         />
                         <div>
                           <div className="text-sm font-semibold text-white font-mono flex items-center gap-2">
-                            {currentUser.displayName}
-                            {currentUser.role === "admin" && (
-                              <span className="text-[8px] bg-rose-950/80 text-rose-400 border border-rose-800/30 px-2 py-0.5 rounded font-bold uppercase tracking-wider">ADMIN</span>
+                            {currentUser.displayName || "Member"}
+                            {(currentUser.role === "admin" || currentUser.role === "owner") && (
+                              <span className="text-[8px] bg-rose-950/80 text-rose-400 border border-rose-800/30 px-2 py-0.5 rounded font-bold uppercase tracking-wider">
+                                {(currentUser.role || "admin").toUpperCase()}
+                              </span>
                             )}
                           </div>
-                          <div className="text-[10px] text-indigo-300 font-mono">TIER: {currentUser.tier}</div>
+                          <div className="text-[10px] text-indigo-300 font-mono">TIER: {currentUser.tier || "Member Agung"}</div>
                         </div>
                       </div>
                       <button 
@@ -1482,9 +1495,16 @@ export default function App() {
                 </div>
 
                 {/* Traditional Footnotes */}
-                <div className="mt-10 pt-6 border-t border-slate-850 flex justify-between items-center text-[9px] font-mono text-slate-500">
+                <div className="mt-10 pt-6 border-t border-slate-850 flex flex-wrap justify-between items-center gap-2 text-[9px] font-mono text-slate-500">
                   <span>SECURITY REGISTRY : SECURE</span>
-                  <span>VERSION v1.0.0</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowChangelogModal(true)}
+                    className="text-indigo-400/90 hover:text-indigo-300 transition-colors cursor-pointer"
+                    title="Lihat riwayat pembaruan"
+                  >
+                    VERSION {APP_VERSION} · {APP_UPDATED_AT}
+                  </button>
                 </div>
               </div>
 
@@ -1581,7 +1601,7 @@ export default function App() {
                       <Heart className="w-5 h-5 animate-subtle text-red-400" />
                     </div>
                     <span className="text-[10px] bg-indigo-950/55 text-indigo-300 border border-indigo-500/15 px-2.5 py-0.5 rounded-md font-mono font-bold tracking-wider">
-                      {Math.min(Math.round((donation.collected / donation.goal) * 100), 100)}%
+                      {donation.goal > 0 ? Math.min(Math.round((donation.collected / donation.goal) * 100), 100) : 0}%
                     </span>
                   </div>
                   <h3 className="text-sm font-bold text-white font-mono group-hover:text-indigo-300 transition-colors">Donatur Setia</h3>
@@ -1591,7 +1611,7 @@ export default function App() {
                   <div className="mt-4 bg-slate-950/50 rounded-full h-1.5 w-full overflow-hidden border border-slate-900">
                     <div 
                       className="bg-gradient-to-r from-red-500 to-indigo-500 h-full rounded-full transition-all duration-1000"
-                      style={{ width: `${Math.min((donation.collected / donation.goal) * 100, 100)}%` }}
+                      style={{ width: `${donation.goal > 0 ? Math.min((donation.collected / donation.goal) * 100, 100) : 0}%` }}
                     />
                   </div>
                   <div className="mt-2.5 flex justify-between items-center text-[9px] font-mono text-slate-500">
@@ -2026,7 +2046,7 @@ export default function App() {
                   <div className="flex justify-between items-center mb-2">
                     <span className="text-[10px] font-mono font-bold text-indigo-400 tracking-wider">TARGET: {donation.targetName}</span>
                     <span className="text-xs font-mono font-bold text-white">
-                      {Math.min(Math.round((donation.collected / donation.goal) * 100), 100)}%
+                      {donation.goal > 0 ? Math.min(Math.round((donation.collected / donation.goal) * 100), 100) : 0}%
                     </span>
                   </div>
 
@@ -2034,7 +2054,7 @@ export default function App() {
                   <div className="h-2.5 w-full bg-slate-900 rounded-full overflow-hidden mb-3.5 border border-slate-850">
                     <div 
                       className="h-full bg-gradient-to-r from-indigo-500 to-violet-550 shadow-sm transition-all duration-1000"
-                      style={{ width: `${Math.min((donation.collected / donation.goal) * 100, 100)}%` }}
+                      style={{ width: `${donation.goal > 0 ? Math.min((donation.collected / donation.goal) * 100, 100) : 0}%` }}
                     />
                   </div>
 
@@ -2056,7 +2076,7 @@ export default function App() {
                     <Sparkles className="w-3.5 h-3.5" /> Keuntungan Donatur:
                   </h4>
                   <ul className="space-y-1.5 list-none pl-1 text-left">
-                    {donation.benefits && donation.benefits.length > 0 ? (
+                    {Array.isArray(donation.benefits) && donation.benefits.length > 0 ? (
                       donation.benefits.map((b, idx) => (
                         <li key={idx} className="flex items-start gap-1.5">
                           <span className="text-indigo-400 font-mono font-bold text-[10px] mt-0.5">{idx + 1}.</span>
@@ -2629,9 +2649,9 @@ Hak Istimewa merequest lagu prioritas."
                                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white outline-none focus:border-rose-500/55 transition-all select-none"
                                 >
                                   <option value="">-- Pilih Member Terdaftar ({allRegisteredUsers.length}) --</option>
-                                  {allRegisteredUsers.map(u => (
-                                    <option key={u.uid} value={u.uid}>
-                                      {u.displayName} ({u.email || "No Email"}) — [{u.role.toUpperCase()}]
+                                  {allRegisteredUsers.map((u, idx) => (
+                                    <option key={u.uid || idx} value={u.uid}>
+                                      {u.displayName || "Anonym"} ({u.email || "No Email"}) — [{(u.role || "member").toUpperCase()}]
                                     </option>
                                   ))}
                                 </select>
@@ -3372,7 +3392,7 @@ Hak Istimewa merequest lagu prioritas."
                                   <div className="group relative p-2 rounded-xl bg-slate-900/80 border text-center transition-all flex flex-col items-center justify-center gap-1.5 border-rose-500/85 bg-rose-950/15 col-span-3 sm:col-span-7 mt-2">
                                     <div className="flex items-center gap-2">
                                       <div 
-                                        className={`w-5 h-5 rounded-full bg-gradient-to-br ${structureFormColor.includes("from-") ? structureFormColor : "from-slate-500 to-slate-700"} transition-transform flex-shrink-0`}
+                                        className={`w-5 h-5 rounded-full bg-gradient-to-br ${(structureFormColor || "").includes("from-") ? structureFormColor : "from-slate-500 to-slate-700"} transition-transform flex-shrink-0`}
                                       />
                                       <div className={`text-[7px] px-1 rounded border ${structureFormBadgeColor || "bg-slate-500/10 text-slate-400 border-slate-500/20"}`}>
                                         Badge
@@ -3452,10 +3472,10 @@ Hak Istimewa merequest lagu prioritas."
                                 <div key={member.id} className="flex justify-between items-center bg-black/40 p-2.5 pl-3 pr-2.5 rounded-xl border border-white/5 hover:border-white/10 transition-colors gap-3">
                                   <div className="flex items-center gap-3 min-w-0 flex-1">
                                     <div className="w-8 h-8 rounded-full bg-slate-950 border border-rose-500/20 flex-shrink-0 flex items-center justify-center text-xs font-bold text-rose-450 overflow-hidden font-mono">
-                                      {member.avatar.startsWith("http") || member.avatar.startsWith("data:") ? (
+                                      {(member.avatar || "").startsWith("http") || (member.avatar || "").startsWith("data:") ? (
                                         <img src={member.avatar} alt="" className="w-full h-full object-cover animate-fade-in" />
                                       ) : (
-                                        member.avatar
+                                        member.avatar || "SS"
                                       )}
                                     </div>
                                     <div className="truncate min-w-0">
@@ -3642,7 +3662,7 @@ Hak Istimewa merequest lagu prioritas."
                                   <div className="group relative p-2 rounded-xl bg-slate-900/80 border text-center transition-all flex flex-col items-center justify-center gap-1.5 border-rose-500/85 bg-rose-950/15 col-span-3 sm:col-span-6 mt-2">
                                     <div className="flex items-center gap-2">
                                       <div 
-                                        className={`w-5 h-5 rounded-full bg-gradient-to-br ${legendaryFormColor.includes("from-") ? legendaryFormColor : "from-slate-500 to-slate-700"} transition-transform flex-shrink-0`}
+                                        className={`w-5 h-5 rounded-full bg-gradient-to-br ${(legendaryFormColor || "").includes("from-") ? legendaryFormColor : "from-slate-500 to-slate-700"} transition-transform flex-shrink-0`}
                                         style={{ boxShadow: `0 0 12px ${legendaryFormGlowColor || 'rgba(255,255,255,0.2)'}` }}
                                       />
                                       <span className="text-[10px] font-semibold font-mono text-rose-300 uppercase">TEMA KUSTOM AKTIF (PREVIEW DI ATAS)</span>
@@ -3721,10 +3741,10 @@ Hak Istimewa merequest lagu prioritas."
                                 <div key={member.id} className="flex justify-between items-center bg-black/40 p-2.5 pl-3 pr-2.5 rounded-xl border border-white/5 hover:border-white/10 transition-colors gap-3">
                                   <div className="flex items-center gap-3 min-w-0 flex-1">
                                     <div className="w-8 h-8 rounded-full bg-slate-950 border border-amber-500/20 flex-shrink-0 flex items-center justify-center text-xs font-bold text-amber-450 overflow-hidden">
-                                      {member.avatar.startsWith("http") || member.avatar.startsWith("data:") ? (
+                                      {(member.avatar || "").startsWith("http") || (member.avatar || "").startsWith("data:") ? (
                                         <img src={member.avatar} alt="" className="w-full h-full object-cover animate-fade-in" />
                                       ) : (
-                                        member.avatar
+                                        member.avatar || "LG"
                                       )}
                                     </div>
                                     <div className="truncate min-w-0">
@@ -4451,17 +4471,27 @@ Hak Istimewa merequest lagu prioritas."
               <h3 className="text-lg font-bold text-white mb-1 font-mono flex items-center gap-2">
                 <Compass className="w-5 h-5 text-purple-400" /> RIWAYAT PEMBARUAN SISTEM
               </h3>
-              <p className="text-slate-400 text-xs leading-relaxed mb-4">
-                Changelog historis pengembangan portal SSO dari awal dirintis.
+              <p className="text-slate-400 text-xs leading-relaxed mb-3">
+                Changelog historis dan jadwal pembaruan portal SSO.
               </p>
+
+              <div className="mb-4 px-3 py-2 rounded-xl bg-indigo-950/30 border border-indigo-500/20 flex items-center justify-between text-[11px] font-mono">
+                <span className="text-indigo-300 font-bold">Versi Aktif: {APP_VERSION}</span>
+                <span className="text-slate-300">Update: {APP_UPDATED_AT}</span>
+              </div>
 
               <div className="space-y-4 overflow-y-auto flex-grow pr-2 scrollbar-width-thin">
                 {changelogs.map((log, idx) => (
                   <div key={idx} className="p-4 rounded-xl border border-white/5 bg-slate-900/30">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="font-mono text-xs font-bold text-white">{log.version}</span>
+                    <div className="flex justify-between items-start gap-2 mb-2">
+                      <div>
+                        <span className="font-mono text-xs font-bold text-white block">{log.version}</span>
+                        {log.updatedAt && (
+                          <span className="font-mono text-[10px] text-slate-400">Diperbarui: {log.updatedAt}</span>
+                        )}
+                      </div>
                       {log.status === "new" && (
-                        <span className="text-[8px] bg-cyan-950 text-cyan-300 border border-cyan-800/40 px-1.5 py-0.5 rounded font-mono uppercase font-bold">LATEST</span>
+                        <span className="text-[8px] bg-cyan-950 text-cyan-300 border border-cyan-800/40 px-1.5 py-0.5 rounded font-mono uppercase font-bold flex-shrink-0">LATEST</span>
                       )}
                     </div>
                     <ul className="text-xs text-slate-300 space-y-2 list-none pl-1">
@@ -4487,8 +4517,15 @@ Hak Istimewa merequest lagu prioritas."
       </AnimatePresence>
 
       {/* ── FOOTER CREDIT ── */}
-      <footer className="mt-auto pt-12 z-10 text-center text-[10px] font-mono text-slate-500 select-none">
-        <span>© 2026 SSOYA NETWORK · BY GOOGLE AI STUDIO</span>
+      <footer className="mt-auto pt-12 z-10 text-center text-[10px] font-mono text-slate-500 select-none flex flex-col items-center gap-1.5">
+        <span>© 2026 SSOYA NETWORK</span>
+        <button
+          type="button"
+          onClick={() => setShowChangelogModal(true)}
+          className="text-indigo-400/80 hover:text-indigo-300 transition-colors cursor-pointer"
+        >
+          {APP_VERSION} · Update Terakhir: {APP_UPDATED_AT}
+        </button>
       </footer>
 
     </div>

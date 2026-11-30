@@ -210,9 +210,24 @@ export const originalAgungMembers = [
   }
 ];
 
+export const APP_VERSION = "v1.0.1";
+export const APP_UPDATED_AT = "30 Nov 2026 · 18:15 WIB";
+
 export const changelogs = [
   {
+    version: "v1.0.1 — Security, Stability & Version Tracker",
+    updatedAt: "30 Nov 2026 · 18:15 WIB",
+    items: [
+      "Perbaikan Login Owner/Admin: Mengatasi konflik sinkronisasi login ganda dan mencegah layar putih (whiteblank) saat memuat profil atau panel atmin.",
+      "Keamanan Firestore Rules: Validasi ketat akses baca/tulis database serta mencegah auto-seeding berjalan tanpa izin atmin.",
+      "Portal Recovery Mode: Penambahan ErrorBoundary otomatis agar gangguan rendering menampilkan opsi muat ulang aman.",
+      "Pelacak Versi & Tanggal Update: Penambahan informasi versi aktif dan waktu pembaruan terakhir di footer serta catatan versi."
+    ],
+    status: "new"
+  },
+  {
     version: "v1.0.0 (Beta Edition) - Modern Update",
+    updatedAt: "26 Nov 2026",
     items: [
       "Firestore Sync: Sistem database riil terintegrasi Firebase Firestore. Tidak lagi tergantung memori browser lokal!",
       "Firebase Security Auth: Menggunakan Google Sign-in resmi untuk perlindungan identitas Member yang Agung secara aman.",
@@ -221,10 +236,11 @@ export const changelogs = [
       "Donasi & Toko Live: Kustomisasi target donasi dengan bar persentase riil dan integrasi foto Base64/URL untuk katalog toko.",
       "Satu Sentuhan Integrasi Google: Member Agung mendapatkan tier unik langsung tersimpan di Firestore setelah login pertama mereka."
     ],
-    status: "new"
+    status: "past"
   },
   {
     version: "v0.0.5 (Alpha Edition)",
+    updatedAt: "Arsip Awal",
     items: [
       "Online mode: Gak punya anggaran untuk bayar database online cik woilah😹"
     ],
@@ -232,6 +248,7 @@ export const changelogs = [
   },
   {
     version: "v0.0.4 (Alpha Edition)",
+    updatedAt: "Arsip Awal",
     items: [
       "Musik: Implementasi fitur Play/Pause, Download, dan Seekbar (Bilah Durasi).",
       "Admin Musik: Penambahan fitur Preview Audio sebelum publikasi database.",
@@ -244,6 +261,7 @@ export const changelogs = [
   },
   {
     version: "v0.0.3 (Alpha Edition)",
+    updatedAt: "Arsip Awal",
     items: [
       "Optimasi Mobile: Penambahan Floating Button & Settings Modal.",
       "Manajemen Font: Kontrol skala teks tersimpan di LocalStorage.",
