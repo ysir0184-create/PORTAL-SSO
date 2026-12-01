@@ -1,20 +1,19 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Nama Aplikasi Kamu
 
-# Run and deploy your AI Studio app
+Aplikasi web AI yang dibuat menggunakan Gemini API.
 
-This contains everything you need to run your app locally.
+**Dibuat oleh:** [Nama Kamu](https://github.com)
 
-View your app in AI Studio: https://ai.studio/apps/794b7df3-f8dd-41e8-a9c3-f0ccdcf5b602
+## Cara Menjalankan di Lokal
 
-## Run Locally
+**Prasyarat:** Node.js
 
-**Prerequisites:**  Node.js
-
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+1. Instal dependensi:
+   ```bash
+   npm install
+   ```
+2. Masukkan `GEMINI_API_KEY` kamu ke dalam file `.env.local`
+3. Jalankan aplikasi:
+   ```bash
+   npm run dev
+   ```
