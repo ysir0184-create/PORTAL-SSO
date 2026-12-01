@@ -210,10 +210,19 @@ export const originalAgungMembers = [
   }
 ];
 
-export const APP_VERSION = "v1.0.4";
-export const APP_UPDATED_AT = "1 Des 2026 · 03:50 WIB";
+export const APP_VERSION = "v1.0.5";
+export const APP_UPDATED_AT = "1 Des 2026 · 04:05 WIB";
 
 export const changelogs = [
+  {
+    version: "v1.0.5 — Fix Crash Login removeChild & Anti Auto-Translate DOM",
+    updatedAt: "1 Des 2026 · 04:05 WIB",
+    items: [
+      "Perbaikan Error Login removeChild: Mengatur lang=\"id\" + notranslate dan pengaman DOM Node agar Chrome Auto-Translate/ekstensi browser tidak merusak node React saat sinkronisasi login.",
+      "Pemisahan Key Branch Login & Layar: Memberi key unik pada status auth dan menghapus sisa properti transisi exit agar perpindahan dari tombol login ke Hub berjalan mulus."
+    ],
+    status: "new"
+  },
   {
     version: "v1.0.4 — Fix Gangguan Tampilan & Real-Time Cloud Sync",
     updatedAt: "1 Des 2026 · 03:50 WIB",
@@ -222,7 +231,7 @@ export const changelogs = [
       "Sinkronisasi Real-Time Global: Setiap perubahan oleh Admin/Owner di Panel Kontrol kini langsung tersinkronisasi via Firestore onSnapshot ke seluruh pengunjung secara langsung.",
       "Validasi Ketat Penulisan Cloud & Kompresi Toko: Menolak simpanan lokal palsu untuk sesi Passcode/Tamu tanpa akun Google Admin/Owner, serta mengompresi foto produk toko otomatis."
     ],
-    status: "new"
+    status: "past"
   },
   {
     version: "v1.0.3 — Fix Login Google & Pilih Akun",

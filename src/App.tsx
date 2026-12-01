@@ -330,7 +330,9 @@ export default function App() {
 
   // --- Auth listener ---
   useEffect(() => {
+    let isMounted = true;
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!isMounted) return;
       setAuthLoading(true);
       if (fbUser) {
         try {
@@ -340,10 +342,14 @@ export default function App() {
             fbUser.displayName || "", 
             fbUser.photoURL || ""
           );
+          if (!isMounted) return;
           setCurrentUser(profile);
           triggerNotification(`Selamat datang kembali, ${profile.displayName || "Member"}!`, "success");
-        } catch (err) {
+        } catch (err: any) {
           console.error("Auth sync error", err);
+          if (isMounted) {
+            triggerNotification(`Gagal sinkronisasi profil: ${err?.message || "Coba muat ulang"}`, "error");
+          }
         }
       } else {
         try {
@@ -351,22 +357,25 @@ export default function App() {
           if (savedGuest) {
             const parsed = JSON.parse(savedGuest);
             if (parsed && typeof parsed === "object" && parsed.uid) {
-              setCurrentUser(parsed);
+              if (isMounted) setCurrentUser(parsed);
             } else {
               localStorage.removeItem("sso_guest_user");
-              setCurrentUser(null);
+              if (isMounted) setCurrentUser(null);
             }
           } else {
-            setCurrentUser(null);
+            if (isMounted) setCurrentUser(null);
           }
         } catch {
           localStorage.removeItem("sso_guest_user");
-          setCurrentUser(null);
+          if (isMounted) setCurrentUser(null);
         }
       }
-      setAuthLoading(false);
+      if (isMounted) setAuthLoading(false);
     });
-    return () => unsub();
+    return () => {
+      isMounted = false;
+      unsub();
+    };
   }, []);
 
   const isCloudAdminActive = Boolean(auth.currentUser) && (
@@ -1388,7 +1397,7 @@ export default function App() {
   };
 
   return (
-    <div className="relative min-h-screen w-full flex flex-col items-center justify-start text-white bg-[#060814] py-8 px-4 overflow-x-hidden font-sans select-none">
+    <div className="notranslate relative min-h-screen w-full flex flex-col items-center justify-start text-white bg-[#060814] py-8 px-4 overflow-x-hidden font-sans select-none">
       
       {/* ── AMBIENT BACKDROP ── */}
       <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
@@ -1457,7 +1466,6 @@ export default function App() {
               key="welcome"
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
               transition={{ duration: 0.5, ease: "easeOut" }}
               className="w-full max-w-xl text-center"
             >
@@ -1484,11 +1492,12 @@ export default function App() {
                 {/* Secure Auth status or actions */}
                 <div className="flex flex-col gap-4 max-w-md mx-auto">
                   {authLoading ? (
-                    <div className="flex justify-center items-center gap-2 py-3 text-slate-500 text-xs font-mono">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" /> Memeriksa status keamanan...
+                    <div key="auth-loading" className="flex justify-center items-center gap-2 py-3 text-slate-500 text-xs font-mono">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" />
+                      <span>Memeriksa status keamanan...</span>
                     </div>
                   ) : currentUser ? (
-                    <div className="glass-panel p-4 rounded-2xl border border-slate-800 text-left flex items-center justify-between">
+                    <div key="auth-user" className="glass-panel p-4 rounded-2xl border border-slate-800 text-left flex items-center justify-between">
                       <div className="flex items-center gap-3.5">
                         <img 
                           src={currentUser.photoURL || "https://api.dicebear.com/7.x/pixel-art/svg?seed=Fats"} 
@@ -1497,7 +1506,7 @@ export default function App() {
                         />
                         <div>
                           <div className="text-sm font-semibold text-white font-mono flex items-center gap-2">
-                            {currentUser.displayName || "Member"}
+                            <span>{currentUser.displayName || "Member"}</span>
                             {(currentUser.role === "admin" || currentUser.role === "owner") && (
                               <span className="text-[8px] bg-rose-950/80 text-rose-400 border border-rose-800/30 px-2 py-0.5 rounded font-bold uppercase tracking-wider">
                                 {String(currentUser.role || "admin").toUpperCase()}
@@ -1515,7 +1524,7 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-3">
+                    <div key="auth-guest-panel" className="space-y-3">
                       <button 
                         onClick={handleGoogleSignIn}
                         className="w-full flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-900/60 hover:bg-indigo-950/20 border border-slate-850 hover:border-indigo-500/30 rounded-2xl text-white font-semibold text-xs cursor-pointer transition-all duration-300 group"
@@ -1548,17 +1557,14 @@ export default function App() {
                           )}
                         </div>
                       )}
-                    </div>
-                  )}
 
-                  {/* Fallback Manual Guest login links */}
-                  {!currentUser && !authLoading && (
-                    <button 
-                      onClick={() => setShowGuestModal(true)}
-                      className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer mt-1"
-                    >
-                      [ Masuk Tanpa Akun (Mode Tamu) ]
-                    </button>
+                      <button 
+                        onClick={() => setShowGuestModal(true)}
+                        className="text-[11px] font-mono text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer mt-1"
+                      >
+                        [ Masuk Tanpa Akun (Mode Tamu) ]
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -1594,7 +1600,6 @@ export default function App() {
               key="hub"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
               className="w-full max-w-4xl"
             >
               {/* Hub welcome header */}
@@ -1753,7 +1758,6 @@ export default function App() {
               key="member"
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
               className="w-full max-w-5xl"
             >
               {/* Back Button */}
@@ -1980,7 +1984,6 @@ export default function App() {
               key="toko"
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
               className="w-full max-w-5xl"
             >
               {/* Back Button */}
@@ -2052,7 +2055,6 @@ export default function App() {
               key="tautan"
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
               className="w-full max-w-xl text-center"
             >
               <div className="glass-panel p-8 rounded-[2rem] border border-slate-800/80 shadow-xl shadow-black/40">
@@ -2104,7 +2106,6 @@ export default function App() {
               key="donatur"
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 15 }}
               className="w-full max-w-xl text-center"
             >
               <div className="glass-panel p-6 md:p-8 rounded-[2rem] border border-slate-800 shadow-xl shadow-black/40 text-left">
@@ -2253,7 +2254,6 @@ export default function App() {
               key="acara"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.98 }}
               className="w-full max-w-2xl text-left"
             >
               {/* Back button */}
@@ -2335,7 +2335,6 @@ export default function App() {
               key="musik"
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
               className="w-full max-w-2xl text-left"
             >
               {/* Back button */}
@@ -2496,7 +2495,6 @@ export default function App() {
               key="admin_panel"
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
               className="w-full max-w-4xl"
             >
               {/* Back button */}
@@ -2897,7 +2895,6 @@ Hak Istimewa merequest lagu prioritas."
                       key="tab-music"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="grid grid-cols-1 md:grid-cols-2 gap-6"
                     >
                       {/* Form 3: Tambah / Edit Lagu (Musik) */}
@@ -3050,7 +3047,6 @@ Hak Istimewa merequest lagu prioritas."
                       key="tab-acara"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="grid grid-cols-1 md:grid-cols-2 gap-6"
                     >
                       {/* Form 4: Tambah / Edit Acara (Agenda) */}
@@ -3180,7 +3176,6 @@ Hak Istimewa merequest lagu prioritas."
                       key="tab-toko"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="grid grid-cols-1 md:grid-cols-2 gap-6"
                     >
                       {/* Form 5: Tambah Produk Toko */}
@@ -3355,7 +3350,6 @@ Hak Istimewa merequest lagu prioritas."
                       key="tab-struktur-member"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="space-y-8 animate-fade-in"
                     >
                       {/* SECTION 1: KELOLA STRUKTUR ORGANISASI */}
@@ -4003,7 +3997,6 @@ Hak Istimewa merequest lagu prioritas."
                       key="tab-donatur-setia"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="space-y-6 text-left"
                     >
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -4164,7 +4157,6 @@ Hak Istimewa merequest lagu prioritas."
                       key="tab-kebijakan"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="space-y-6 text-left"
                     >
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -4313,7 +4305,6 @@ Hak Istimewa merequest lagu prioritas."
                       key="tab-tautan-resmi"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="space-y-6 text-left"
                     >
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
