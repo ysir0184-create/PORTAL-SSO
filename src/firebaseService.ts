@@ -8,7 +8,8 @@ import {
   updateDoc, 
   query, 
   orderBy, 
-  getDoc 
+  getDoc,
+  onSnapshot
 } from "firebase/firestore";
 import { auth, db } from "./firebase";
 import { Song, EventItem, ProductItem, DonationConfig, UserConfig, StructureMember, LegendaryMember, Donator, SektePolicy, OfficialLink } from "./types";
@@ -89,6 +90,17 @@ async function canCurrentUserWriteAdmin(): Promise<boolean> {
   return false;
 }
 
+async function requireCloudAdminWrite(): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error("Harus login dengan akun Google Admin/Owner agar perubahan tersimpan ke database global dan terlihat semua orang.");
+  }
+  const allowed = await canCurrentUserWriteAdmin();
+  if (!allowed) {
+    throw new Error("Akun Google ini tidak memiliki hak Admin/Owner di database. Minta Owner mengubah role akun Anda menjadi ADMIN/OWNER.");
+  }
+}
+
 // HELPER: Safe primitive coercion so Firestore Timestamps / missing fields never crash React render
 function toSafeString(val: unknown, fallback = ""): string {
   if (val === null || val === undefined) return fallback;
@@ -133,12 +145,18 @@ function normalizeUser(raw: any, fallbackUid = ""): UserConfig {
   };
 }
 
-// HELPER: Load local storage fallback
+// HELPER: Load local storage fallback safely
 function getLocalCache<T>(key: string, defaultVal: T): T {
   try {
     const cached = localStorage.getItem(key);
     if (cached) {
-      return JSON.parse(cached) as T;
+      const parsed = JSON.parse(cached);
+      if (parsed === null || parsed === undefined) return defaultVal;
+      if (Array.isArray(defaultVal) && !Array.isArray(parsed)) return defaultVal;
+      if (!Array.isArray(defaultVal) && typeof defaultVal === "object" && (typeof parsed !== "object" || Array.isArray(parsed))) {
+        return defaultVal;
+      }
+      return parsed as T;
     }
   } catch (e) {
     console.error(`Error reading local storage cache for ${key}`, e);
@@ -253,46 +271,37 @@ export async function fetchUsers(): Promise<UserConfig[]> {
 }
 
 export async function updateUserRoleAndTier(uid: string, role: "member" | "admin" | "owner", tier: string): Promise<boolean> {
-  // Update local cache first so it's instant
-  const users = getLocalCache<UserConfig[]>("sso_users", []);
-  const idx = users.findIndex(u => u.uid === uid);
-  if (idx !== -1) {
-    users[idx].role = role;
-    users[idx].tier = tier;
-    setLocalCache("sso_users", users);
-  }
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return false;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const userRef = doc(db, USERS_COLL, uid);
     await updateDoc(userRef, { role, tier });
+    const users = getLocalCache<UserConfig[]>("sso_users", []);
+    const idx = users.findIndex(u => u.uid === uid);
+    if (idx !== -1) {
+      users[idx].role = role;
+      users[idx].tier = tier;
+      setLocalCache("sso_users", users);
+    }
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateUserRoleAndTier", err, OperationType.UPDATE, `${USERS_COLL}/${uid}`);
-    return false;
+    throw new Error(err?.message || "Gagal memperbarui hak akses member di Firestore.");
   }
 }
 
 export async function deleteUser(uid: string): Promise<boolean> {
-  // Update local cache first
-  const users = getLocalCache<UserConfig[]>("sso_users", []);
-  const filtered = users.filter(u => u.uid !== uid);
-  setLocalCache("sso_users", filtered);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return false;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const userRef = doc(db, USERS_COLL, uid);
     await deleteDoc(userRef);
+    const users = getLocalCache<UserConfig[]>("sso_users", []);
+    setLocalCache("sso_users", users.filter(u => u.uid !== uid));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteUser", err, OperationType.DELETE, `${USERS_COLL}/${uid}`);
-    return false;
+    throw new Error(err?.message || "Gagal menghapus member di Firestore.");
   }
 }
 
@@ -426,69 +435,49 @@ export async function getSongs(): Promise<Song[]> {
 }
 
 export async function addSong(song: Omit<Song, "id">): Promise<Song | null> {
-  const tempId = "song_" + Date.now();
-  const newSong: Song = { id: tempId, ...song };
-
-  // Save to local cache first
-  const currentSongs = getLocalCache<Song[]>("sso_songs", initialSongs);
-  const updatedSongs = [newSong, ...currentSongs];
-  setLocalCache("sso_songs", updatedSongs);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newSong;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, SONGS_COLL), {
       ...song,
       createdAt: new Date().toISOString()
     });
-    // Replace the temp item with the real one
     const realSong: Song = { id: docRef.id, ...song };
     const latestSongs = getLocalCache<Song[]>("sso_songs", initialSongs);
-    const mapped = latestSongs.map(s => s.id === tempId ? realSong : s);
-    setLocalCache("sso_songs", mapped);
+    setLocalCache("sso_songs", [realSong, ...latestSongs]);
+    await markCollectionSeeded("songs");
     return realSong;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("addSong", err, OperationType.CREATE, SONGS_COLL);
-    return newSong;
+    throw new Error(err?.message || "Gagal menyimpan lagu ke Firestore.");
   }
 }
 
 export async function deleteSong(id: string): Promise<boolean> {
-  // Save to local cache first
-  const currentSongs = getLocalCache<Song[]>("sso_songs", initialSongs);
-  const filtered = currentSongs.filter(s => s.id !== id);
-  setLocalCache("sso_songs", filtered);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, SONGS_COLL, id));
+    const currentSongs = getLocalCache<Song[]>("sso_songs", initialSongs);
+    setLocalCache("sso_songs", currentSongs.filter(s => s.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteSong", err, OperationType.DELETE, `${SONGS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus lagu dari Firestore.");
   }
 }
 
 export async function updateSong(id: string, updateData: Partial<Song>): Promise<boolean> {
-  const currentSongs = getLocalCache<Song[]>("sso_songs", initialSongs);
-  const mapped = currentSongs.map(s => s.id === id ? { ...s, ...updateData } as Song : s);
-  setLocalCache("sso_songs", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, SONGS_COLL, id), updateData);
+    const currentSongs = getLocalCache<Song[]>("sso_songs", initialSongs);
+    setLocalCache("sso_songs", currentSongs.map(s => s.id === id ? { ...s, ...updateData } as Song : s));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateSong", err, OperationType.UPDATE, `${SONGS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui lagu di Firestore.");
   }
 }
 
@@ -558,15 +547,7 @@ export async function getEvents(): Promise<EventItem[]> {
 }
 
 export async function addEvent(event: Omit<EventItem, "id">): Promise<EventItem | null> {
-  const tempId = "event_" + Date.now();
-  const newEvent: EventItem = { id: tempId, ...event };
-
-  const currentEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
-  setLocalCache("sso_events", [...currentEvents, newEvent]);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newEvent;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, EVENTS_COLL), {
@@ -575,47 +556,40 @@ export async function addEvent(event: Omit<EventItem, "id">): Promise<EventItem 
     });
     const realEvent: EventItem = { id: docRef.id, ...event };
     const latestEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
-    const mapped = latestEvents.map(e => e.id === tempId ? realEvent : e);
-    setLocalCache("sso_events", mapped);
+    setLocalCache("sso_events", [...latestEvents, realEvent]);
+    await markCollectionSeeded("events");
     return realEvent;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("addEvent", err, OperationType.CREATE, EVENTS_COLL);
-    return newEvent;
+    throw new Error(err?.message || "Gagal menyimpan jadwal ke Firestore.");
   }
 }
 
 export async function deleteEvent(id: string): Promise<boolean> {
-  const currentEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
-  setLocalCache("sso_events", currentEvents.filter(e => e.id !== id));
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, EVENTS_COLL, id));
+    const currentEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
+    setLocalCache("sso_events", currentEvents.filter(e => e.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteEvent", err, OperationType.DELETE, `${EVENTS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus jadwal dari Firestore.");
   }
 }
 
 export async function updateEvent(id: string, updateData: Partial<EventItem>): Promise<boolean> {
-  const currentEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
-  const mapped = currentEvents.map(e => e.id === id ? { ...e, ...updateData } as EventItem : e);
-  setLocalCache("sso_events", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, EVENTS_COLL, id), updateData);
+    const currentEvents = getLocalCache<EventItem[]>("sso_events", initialEvents);
+    setLocalCache("sso_events", currentEvents.map(e => e.id === id ? { ...e, ...updateData } as EventItem : e));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateEvent", err, OperationType.UPDATE, `${EVENTS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui jadwal di Firestore.");
   }
 }
 
@@ -684,15 +658,7 @@ export async function getProducts(): Promise<ProductItem[]> {
 }
 
 export async function addProduct(prod: Omit<ProductItem, "id">): Promise<ProductItem | null> {
-  const tempId = "prod_" + Date.now();
-  const newProd: ProductItem = { id: tempId, ...prod };
-
-  const currentProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
-  setLocalCache("sso_products", [newProd, ...currentProds]);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newProd;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, PRODUCTS_COLL), {
@@ -701,52 +667,40 @@ export async function addProduct(prod: Omit<ProductItem, "id">): Promise<Product
     });
     const realProd: ProductItem = { id: docRef.id, ...prod };
     const latestProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
-    const mapped = latestProds.map(p => p.id === tempId ? realProd : p);
-    setLocalCache("sso_products", mapped);
+    setLocalCache("sso_products", [realProd, ...latestProds]);
+    await markCollectionSeeded("products");
     return realProd;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("addProduct", err, OperationType.CREATE, PRODUCTS_COLL);
-    return newProd;
+    throw new Error(err?.message || "Gagal menyimpan produk ke Firestore.");
   }
 }
 
 export async function updateProduct(id: string, prod: Partial<ProductItem>): Promise<boolean> {
-  const currentProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
-  const mapped = currentProds.map(p => {
-    if (p.id === id) {
-      return { ...p, ...prod } as ProductItem;
-    }
-    return p;
-  });
-  setLocalCache("sso_products", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, PRODUCTS_COLL, id), prod);
+    const currentProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
+    setLocalCache("sso_products", currentProds.map(p => (p.id === id ? { ...p, ...prod } as ProductItem : p)));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateProduct", err, OperationType.UPDATE, `${PRODUCTS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui produk di Firestore.");
   }
 }
 
 export async function deleteProduct(id: string): Promise<boolean> {
-  const currentProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
-  setLocalCache("sso_products", currentProds.filter(p => p.id !== id));
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, PRODUCTS_COLL, id));
+    const currentProds = getLocalCache<ProductItem[]>("sso_products", initialProducts);
+    setLocalCache("sso_products", currentProds.filter(p => p.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteProduct", err, OperationType.DELETE, `${PRODUCTS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus produk dari Firestore.");
   }
 }
 
@@ -800,19 +754,16 @@ export async function getDonationConfig(): Promise<DonationConfig> {
 }
 
 export async function updateDonationConfig(config: DonationConfig): Promise<boolean> {
-  setLocalCache("sso_donation_config", config);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   const docRef = doc(db, CONFIG_COLL, "global_config");
   try {
     await setDoc(docRef, config);
+    setLocalCache("sso_donation_config", config);
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateDonationConfig", err, OperationType.WRITE, `${CONFIG_COLL}/global_config`);
-    return true;
+    throw new Error(err?.message || "Gagal menyimpan konfigurasi donasi ke Firestore.");
   }
 }
 
@@ -871,61 +822,49 @@ export async function getStructures(): Promise<StructureMember[]> {
 }
 
 export async function addStructure(member: Omit<StructureMember, "id">): Promise<StructureMember | null> {
-  const tempId = "struct_" + Date.now();
-  const newMember: StructureMember = { id: tempId, ...member };
-
-  const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
-  setLocalCache("sso_structures", [...currentList, newMember]);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newMember;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, STRUCTURES_COLL), {
       ...member,
       order: member.order ?? Date.now()
     });
-    const realMember = { ...newMember, id: docRef.id };
+    const realMember: StructureMember = { id: docRef.id, ...member };
+    const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
+    setLocalCache("sso_structures", [...currentList, realMember]);
+    await markCollectionSeeded("structures");
     return realMember;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("addStructure", err, OperationType.CREATE, STRUCTURES_COLL);
-    return newMember;
+    throw new Error(err?.message || "Gagal menyimpan pengurus ke Firestore.");
   }
 }
 
 export async function updateStructure(id: string, member: Partial<StructureMember>): Promise<boolean> {
-  const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
-  const mapped = currentList.map(m => m.id === id ? { ...m, ...member } as StructureMember : m);
-  setLocalCache("sso_structures", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, STRUCTURES_COLL, id), member);
+    const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
+    setLocalCache("sso_structures", currentList.map(m => m.id === id ? { ...m, ...member } as StructureMember : m));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateStructure", err, OperationType.UPDATE, `${STRUCTURES_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui pengurus di Firestore.");
   }
 }
 
 export async function deleteStructure(id: string): Promise<boolean> {
-  const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
-  setLocalCache("sso_structures", currentList.filter(m => m.id !== id));
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, STRUCTURES_COLL, id));
+    const currentList = getLocalCache<StructureMember[]>("sso_structures", originalMembers);
+    setLocalCache("sso_structures", currentList.filter(m => m.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteStructure", err, OperationType.DELETE, `${STRUCTURES_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus pengurus dari Firestore.");
   }
 }
 
@@ -1009,61 +948,49 @@ export async function getLegendaryMembers(): Promise<LegendaryMember[]> {
 }
 
 export async function addLegendaryMember(member: Omit<LegendaryMember, "id">): Promise<LegendaryMember | null> {
-  const tempId = "legend_" + Date.now();
-  const newMember: LegendaryMember = { id: tempId, ...member };
-
-  const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
-  setLocalCache("sso_legendary", [...currentList, newMember]);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newMember;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, LEGENDARY_COLL), {
       ...member,
       order: member.order ?? Date.now()
     });
-    const realMember = { ...newMember, id: docRef.id };
+    const realMember: LegendaryMember = { id: docRef.id, ...member };
+    const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
+    setLocalCache("sso_legendary", [...currentList, realMember]);
+    await markCollectionSeeded("legendary");
     return realMember;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("addLegendaryMember", err, OperationType.CREATE, LEGENDARY_COLL);
-    return newMember;
+    throw new Error(err?.message || "Gagal menyimpan Legenda Agung ke Firestore.");
   }
 }
 
 export async function updateLegendaryMember(id: string, member: Partial<LegendaryMember>): Promise<boolean> {
-  const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
-  const mapped = currentList.map(m => m.id === id ? { ...m, ...member } as LegendaryMember : m);
-  setLocalCache("sso_legendary", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, LEGENDARY_COLL, id), member);
+    const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
+    setLocalCache("sso_legendary", currentList.map(m => m.id === id ? { ...m, ...member } as LegendaryMember : m));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateLegendaryMember", err, OperationType.UPDATE, `${LEGENDARY_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui Legenda Agung di Firestore.");
   }
 }
 
 export async function deleteLegendaryMember(id: string): Promise<boolean> {
-  const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
-  setLocalCache("sso_legendary", currentList.filter(m => m.id !== id));
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, LEGENDARY_COLL, id));
+    const currentList = getLocalCache<LegendaryMember[]>("sso_legendary", originalAgungMembers);
+    setLocalCache("sso_legendary", currentList.filter(m => m.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteLegendaryMember", err, OperationType.DELETE, `${LEGENDARY_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus Legenda Agung dari Firestore.");
   }
 }
 
@@ -1183,59 +1110,49 @@ export async function getDonators(): Promise<Donator[]> {
 }
 
 export async function addDonator(donator: Omit<Donator, "id">): Promise<Donator> {
-  const newDonator = { ...donator, id: "temp_" + Date.now() };
-  const current = getLocalCache<Donator[]>("sso_donators", initialDonators);
-  current.push(newDonator);
-  setLocalCache("sso_donators", current);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newDonator;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, DONATORS_COLL), {
       ...donator,
       createdAt: new Date().toISOString()
     });
-    return { ...donator, id: docRef.id };
-  } catch (err) {
+    const realDonator: Donator = { ...donator, id: docRef.id };
+    const current = getLocalCache<Donator[]>("sso_donators", initialDonators);
+    setLocalCache("sso_donators", [...current, realDonator]);
+    await markCollectionSeeded("donators");
+    return realDonator;
+  } catch (err: any) {
     handleFirebaseError("addDonator", err, OperationType.CREATE, DONATORS_COLL);
-    return newDonator;
+    throw new Error(err?.message || "Gagal menyimpan donatur ke Firestore.");
   }
 }
 
 export async function updateDonator(id: string, updateData: Partial<Donator>): Promise<boolean> {
-  const current = getLocalCache<Donator[]>("sso_donators", initialDonators);
-  const mapped = current.map(d => d.id === id ? { ...d, ...updateData } : d);
-  setLocalCache("sso_donators", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, DONATORS_COLL, id), updateData);
+    const current = getLocalCache<Donator[]>("sso_donators", initialDonators);
+    setLocalCache("sso_donators", current.map(d => d.id === id ? { ...d, ...updateData } : d));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateDonator", err, OperationType.UPDATE, `${DONATORS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui donatur di Firestore.");
   }
 }
 
 export async function deleteDonator(id: string): Promise<boolean> {
-  const current = getLocalCache<Donator[]>("sso_donators", initialDonators);
-  setLocalCache("sso_donators", current.filter(d => d.id !== id));
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, DONATORS_COLL, id));
+    const current = getLocalCache<Donator[]>("sso_donators", initialDonators);
+    setLocalCache("sso_donators", current.filter(d => d.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteDonator", err, OperationType.DELETE, `${DONATORS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus donatur dari Firestore.");
   }
 }
 
@@ -1306,59 +1223,49 @@ export async function getSektePolicies(): Promise<SektePolicy[]> {
 }
 
 export async function addSektePolicy(policy: Omit<SektePolicy, "id">): Promise<SektePolicy> {
-  const newPolicy = { ...policy, id: "temp_" + Date.now() };
-  const current = getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
-  current.push(newPolicy);
-  setLocalCache("sso_policies", current);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newPolicy;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, POLICIES_COLL), {
       ...policy,
       createdAt: new Date().toISOString()
     });
-    return { ...policy, id: docRef.id };
-  } catch (err) {
+    const realPolicy: SektePolicy = { ...policy, id: docRef.id };
+    const current = getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
+    setLocalCache("sso_policies", [...current, realPolicy]);
+    await markCollectionSeeded("policies");
+    return realPolicy;
+  } catch (err: any) {
     handleFirebaseError("addSektePolicy", err, OperationType.CREATE, POLICIES_COLL);
-    return newPolicy;
+    throw new Error(err?.message || "Gagal menyimpan kebijakan ke Firestore.");
   }
 }
 
 export async function updateSektePolicy(id: string, updateData: Partial<SektePolicy>): Promise<boolean> {
-  const current = getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
-  const mapped = current.map(p => p.id === id ? { ...p, ...updateData } : p);
-  setLocalCache("sso_policies", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, POLICIES_COLL, id), updateData);
+    const current = getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
+    setLocalCache("sso_policies", current.map(p => p.id === id ? { ...p, ...updateData } : p));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateSektePolicy", err, OperationType.UPDATE, `${POLICIES_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui kebijakan di Firestore.");
   }
 }
 
 export async function deleteSektePolicy(id: string): Promise<boolean> {
-  const current = getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
-  setLocalCache("sso_policies", current.filter(p => p.id !== id));
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, POLICIES_COLL, id));
+    const current = getLocalCache<SektePolicy[]>("sso_policies", initialPolicies);
+    setLocalCache("sso_policies", current.filter(p => p.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteSektePolicy", err, OperationType.DELETE, `${POLICIES_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus kebijakan dari Firestore.");
   }
 }
 
@@ -1430,62 +1337,49 @@ export async function getOfficialLinks(): Promise<OfficialLink[]> {
 }
 
 export async function addOfficialLink(link: Omit<OfficialLink, "id">): Promise<OfficialLink> {
-  const newLink = { ...link, id: "temp_" + Date.now() };
-  const current = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
-  current.push(newLink);
-  setLocalCache("sso_official_links", current);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return newLink;
-  }
+  await requireCloudAdminWrite();
 
   try {
     const docRef = await addDoc(collection(db, OFFICIAL_LINKS_COLL), {
       ...link,
       createdAt: new Date().toISOString()
     });
-    const saved = { ...link, id: docRef.id };
+    const saved: OfficialLink = { ...link, id: docRef.id };
     const latest = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
-    setLocalCache("sso_official_links", latest.map(l => l.id === newLink.id ? saved : l));
+    setLocalCache("sso_official_links", [...latest, saved]);
+    await markCollectionSeeded("links");
     return saved;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("addOfficialLink", err, OperationType.CREATE, OFFICIAL_LINKS_COLL);
-    return newLink;
+    throw new Error(err?.message || "Gagal menyimpan tautan ke Firestore.");
   }
 }
 
 export async function updateOfficialLink(id: string, updateData: Partial<OfficialLink>): Promise<boolean> {
-  const current = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
-  const mapped = current.map(l => l.id === id ? { ...l, ...updateData } as OfficialLink : l);
-  setLocalCache("sso_official_links", mapped);
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await updateDoc(doc(db, OFFICIAL_LINKS_COLL, id), updateData);
+    const current = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
+    setLocalCache("sso_official_links", current.map(l => l.id === id ? { ...l, ...updateData } as OfficialLink : l));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("updateOfficialLink", err, OperationType.UPDATE, `${OFFICIAL_LINKS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal memperbarui tautan di Firestore.");
   }
 }
 
 export async function deleteOfficialLink(id: string): Promise<boolean> {
-  const current = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
-  setLocalCache("sso_official_links", current.filter(l => l.id !== id));
-
-  if (!(await canCurrentUserWriteAdmin())) {
-    return true;
-  }
+  await requireCloudAdminWrite();
 
   try {
     await deleteDoc(doc(db, OFFICIAL_LINKS_COLL, id));
+    const current = getLocalCache<OfficialLink[]>("sso_official_links", initialOfficialLinks);
+    setLocalCache("sso_official_links", current.filter(l => l.id !== id));
     return true;
-  } catch (err) {
+  } catch (err: any) {
     handleFirebaseError("deleteOfficialLink", err, OperationType.DELETE, `${OFFICIAL_LINKS_COLL}/${id}`);
-    return true;
+    throw new Error(err?.message || "Gagal menghapus tautan dari Firestore.");
   }
 }
 
@@ -1506,4 +1400,314 @@ async function seedOfficialLinks(): Promise<boolean> {
     handleFirebaseError("seedOfficialLinks", err, OperationType.WRITE, OFFICIAL_LINKS_COLL);
     return false;
   }
+}
+
+export interface PortalRealtimeCallbacks {
+  onSongs: (songs: Song[]) => void;
+  onEvents: (events: EventItem[]) => void;
+  onProducts: (products: ProductItem[]) => void;
+  onStructures: (structures: StructureMember[]) => void;
+  onLegendaries: (legendaries: LegendaryMember[]) => void;
+  onDonators: (donators: Donator[]) => void;
+  onPolicies: (policies: SektePolicy[]) => void;
+  onOfficialLinks: (links: OfficialLink[]) => void;
+  onDonationConfig: (config: DonationConfig) => void;
+}
+
+export function subscribeToPortalDatabase(callbacks: PortalRealtimeCallbacks): () => void {
+  const unsubs: Array<() => void> = [];
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, SONGS_COLL), orderBy("createdAt", "desc")),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.songs) {
+            setLocalCache("sso_songs", []);
+            callbacks.onSongs([]);
+          }
+          return;
+        }
+        const list: Song[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            title: toSafeString(d?.title, "Tanpa Judul"),
+            artist: toSafeString(d?.artist, "Anonim"),
+            desc: toSafeString(d?.desc, ""),
+            audio: toSafeString(d?.audio, ""),
+            createdAt: toSafeString(d?.createdAt, "")
+          });
+        });
+        setLocalCache("sso_songs", list);
+        callbacks.onSongs(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:songs", err, OperationType.LIST, SONGS_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, EVENTS_COLL), orderBy("date", "asc")),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.events) {
+            setLocalCache("sso_events", []);
+            callbacks.onEvents([]);
+          }
+          return;
+        }
+        const list: EventItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            nama: toSafeString(d?.nama, "Acara Sekte"),
+            lokasi: toSafeString(d?.lokasi, "-"),
+            date: toSafeString(d?.date, ""),
+            time: toSafeString(d?.time, "00:00"),
+            deskripsi: toSafeString(d?.deskripsi, ""),
+            createdAt: toSafeString(d?.createdAt, "")
+          });
+        });
+        setLocalCache("sso_events", list);
+        callbacks.onEvents(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:events", err, OperationType.LIST, EVENTS_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, PRODUCTS_COLL), orderBy("createdAt", "desc")),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.products) {
+            setLocalCache("sso_products", []);
+            callbacks.onProducts([]);
+          }
+          return;
+        }
+        const list: ProductItem[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            nama: toSafeString(d?.nama, "Produk Sekte"),
+            harga: typeof d?.harga === "number" ? toSafeNumber(d.harga, 0) : toSafeString(d?.harga, "Disesuaikan"),
+            desc: toSafeString(d?.desc, ""),
+            foto: toSafeString(d?.foto, ""),
+            createdAt: toSafeString(d?.createdAt, "")
+          });
+        });
+        setLocalCache("sso_products", list);
+        callbacks.onProducts(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:products", err, OperationType.LIST, PRODUCTS_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, STRUCTURES_COLL)),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.structures) {
+            setLocalCache("sso_structures", []);
+            callbacks.onStructures([]);
+          }
+          return;
+        }
+        const list: StructureMember[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const name = toSafeString(d?.name, "Pengurus");
+          list.push({
+            id: docSnap.id,
+            name,
+            avatar: toSafeString(d?.avatar, name.substring(0, 2).toUpperCase() || "SS"),
+            role: toSafeString(d?.role, "Member"),
+            title: toSafeString(d?.title, ""),
+            desc: toSafeString(d?.desc, ""),
+            color: toSafeString(d?.color, "from-slate-500 to-slate-600"),
+            badgeColor: toSafeString(d?.badgeColor, "bg-slate-500/10 text-slate-400 border-slate-500/20"),
+            order: toSafeNumber(d?.order, 0)
+          });
+        });
+        list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        setLocalCache("sso_structures", list);
+        callbacks.onStructures(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:structures", err, OperationType.LIST, STRUCTURES_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, LEGENDARY_COLL)),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.legendary) {
+            setLocalCache("sso_legendary", []);
+            callbacks.onLegendaries([]);
+          }
+          return;
+        }
+        const list: LegendaryMember[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const name = toSafeString(d?.name, "Legenda");
+          list.push({
+            id: docSnap.id,
+            name,
+            avatar: toSafeString(d?.avatar, name.substring(0, 2).toUpperCase() || "LG"),
+            tier: toSafeString(d?.tier, "LEGEND"),
+            tagline: toSafeString(d?.tagline, ""),
+            since: toSafeString(d?.since, "-"),
+            rank: toSafeString(d?.rank, "Legenda"),
+            color: toSafeString(d?.color, "from-rose-500 to-red-600"),
+            glowColor: toSafeString(d?.glowColor, "rgba(244, 63, 94, 0.4)"),
+            order: toSafeNumber(d?.order, 0)
+          });
+        });
+        list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        setLocalCache("sso_legendary", list);
+        callbacks.onLegendaries(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:legendaries", err, OperationType.LIST, LEGENDARY_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, DONATORS_COLL)),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.donators) {
+            setLocalCache("sso_donators", []);
+            callbacks.onDonators([]);
+          }
+          return;
+        }
+        const list: Donator[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            name: toSafeString(d?.name, "Donatur"),
+            amount: toSafeNumber(d?.amount, 0),
+            message: toSafeString(d?.message, ""),
+            date: toSafeString(d?.date, ""),
+            createdAt: toSafeString(d?.createdAt, "")
+          });
+        });
+        list.sort((a, b) => b.amount - a.amount);
+        setLocalCache("sso_donators", list);
+        callbacks.onDonators(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:donators", err, OperationType.LIST, DONATORS_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, POLICIES_COLL)),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.policies) {
+            setLocalCache("sso_policies", []);
+            callbacks.onPolicies([]);
+          }
+          return;
+        }
+        const list: SektePolicy[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            number: toSafeString(d?.number, "00."),
+            title: toSafeString(d?.title, "Kebijakan"),
+            content: toSafeString(d?.content, ""),
+            createdAt: toSafeString(d?.createdAt, "")
+          });
+        });
+        list.sort((a, b) => a.number.localeCompare(b.number));
+        setLocalCache("sso_policies", list);
+        callbacks.onPolicies(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:policies", err, OperationType.LIST, POLICIES_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, OFFICIAL_LINKS_COLL), orderBy("createdAt", "asc")),
+      async (snap) => {
+        if (snap.empty) {
+          const status = await getSeedingStatusDoc();
+          if (status.links) {
+            setLocalCache("sso_official_links", []);
+            callbacks.onOfficialLinks([]);
+          }
+          return;
+        }
+        const list: OfficialLink[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          list.push({
+            id: docSnap.id,
+            title: toSafeString(d?.title, "Tautan"),
+            url: toSafeString(d?.url, "#"),
+            desc: toSafeString(d?.desc, ""),
+            badge: toSafeString(d?.badge, "URL"),
+            createdAt: toSafeString(d?.createdAt, "")
+          });
+        });
+        setLocalCache("sso_official_links", list);
+        callbacks.onOfficialLinks(list);
+      },
+      (err) => handleFirebaseError("onSnapshot:official_links", err, OperationType.LIST, OFFICIAL_LINKS_COLL)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      doc(db, CONFIG_COLL, "global_config"),
+      (snap) => {
+        if (!snap.exists()) return;
+        const raw = snap.data();
+        const data: DonationConfig = {
+          targetName: toSafeString(raw?.targetName, initialDonation.targetName),
+          goal: toSafeNumber(raw?.goal, initialDonation.goal),
+          collected: toSafeNumber(raw?.collected, initialDonation.collected),
+          adminPasscode: toSafeString(raw?.adminPasscode, initialDonation.adminPasscode || "Aze15f&%&"),
+          paymentLink: toSafeString(raw?.paymentLink, initialDonation.paymentLink || ""),
+          benefits: Array.isArray(raw?.benefits)
+            ? raw.benefits.map((b: unknown) => toSafeString(b, "")).filter(Boolean)
+            : initialDonation.benefits
+        };
+        setLocalCache("sso_donation_config", data);
+        callbacks.onDonationConfig(data);
+      },
+      (err) => handleFirebaseError("onSnapshot:donation_config", err, OperationType.GET, `${CONFIG_COLL}/global_config`)
+    )
+  );
+
+  return () => {
+    unsubs.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    });
+  };
 }

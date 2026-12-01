@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion } from "motion/react";
 import { 
   Music, 
   Calendar, 
@@ -73,7 +73,8 @@ import {
   getOfficialLinks,
   addOfficialLink,
   updateOfficialLink,
-  deleteOfficialLink
+  deleteOfficialLink,
+  subscribeToPortalDatabase
 } from "./firebaseService";
 import { Song, EventItem, ProductItem, DonationConfig, UserConfig, StructureMember, LegendaryMember, Donator, SektePolicy, OfficialLink } from "./types";
 import { originalMembers, originalAgungMembers, changelogs, APP_VERSION, APP_UPDATED_AT } from "./initialData";
@@ -368,36 +369,47 @@ export default function App() {
     return () => unsub();
   }, []);
 
+  const isCloudAdminActive = Boolean(auth.currentUser) && (
+    currentUser?.role === "admin" ||
+    currentUser?.role === "owner" ||
+    currentUser?.email?.toLowerCase() === "ysir0184@gmail.com"
+  );
+
   // --- Load DB from Firestore ---
   const loadDatabase = async () => {
     setDbLoading(true);
     try {
-      const dbSongs = await getSongs();
-      setSongs(dbSongs);
+      const [
+        dbSongs,
+        dbEvents,
+        dbProducts,
+        dbStructures,
+        dbLegendaries,
+        dbDonators,
+        dbPolicies,
+        dbDonation,
+        dbLinks
+      ] = await Promise.all([
+        getSongs(),
+        getEvents(),
+        getProducts(),
+        getStructures(),
+        getLegendaryMembers(),
+        getDonators(),
+        getSektePolicies(),
+        getDonationConfig(),
+        getOfficialLinks()
+      ]);
 
-      const dbEvents = await getEvents();
-      setEvents(dbEvents);
-
-      const dbProducts = await getProducts();
-      setProducts(dbProducts);
-
-      const dbStructures = await getStructures();
-      setStructures(dbStructures);
-
-      const dbLegendaries = await getLegendaryMembers();
-      setLegendaries(dbLegendaries);
-
-      const dbDonators = await getDonators();
-      setDonators(dbDonators);
-
-      const dbPolicies = await getSektePolicies();
-      setPolicies(dbPolicies);
-
-      const dbDonation = await getDonationConfig();
+      setSongs(Array.isArray(dbSongs) ? dbSongs : []);
+      setEvents(Array.isArray(dbEvents) ? dbEvents : []);
+      setProducts(Array.isArray(dbProducts) ? dbProducts : []);
+      setStructures(Array.isArray(dbStructures) ? dbStructures : []);
+      setLegendaries(Array.isArray(dbLegendaries) ? dbLegendaries : []);
+      setDonators(Array.isArray(dbDonators) ? dbDonators : []);
+      setPolicies(Array.isArray(dbPolicies) ? dbPolicies : []);
       setDonation(dbDonation);
-
-      const dbLinks = await getOfficialLinks();
-      setOfficialLinks(dbLinks);
+      setOfficialLinks(Array.isArray(dbLinks) ? dbLinks : []);
 
       // Preload to inputs safely
       setEditDonationTitle(dbDonation.targetName || "");
@@ -415,7 +427,7 @@ export default function App() {
       setEditDonationBenefitsText(safeBenefits.join("\n"));
       setEditAdminPasscode(dbDonation.adminPasscode || "Aze15f&%&");
 
-      if (currentUser?.role === "admin" || currentUser?.role === "owner" || currentUser?.email?.toLowerCase() === "ysir0184@gmail.com") {
+      if (Boolean(auth.currentUser) && (currentUser?.role === "admin" || currentUser?.role === "owner" || currentUser?.email?.toLowerCase() === "ysir0184@gmail.com")) {
         const users = await fetchUsers();
         setAllRegisteredUsers(Array.isArray(users) ? users : []);
       }
@@ -430,6 +442,23 @@ export default function App() {
   useEffect(() => {
     loadDatabase();
   }, [currentUser]);
+
+  // --- Real-Time Cloud Sync Listener so admin edits propagate live to all visitors ---
+  useEffect(() => {
+    if (authLoading) return;
+    const unsubscribe = subscribeToPortalDatabase({
+      onSongs: (data) => setSongs(Array.isArray(data) ? data : []),
+      onEvents: (data) => setEvents(Array.isArray(data) ? data : []),
+      onProducts: (data) => setProducts(Array.isArray(data) ? data : []),
+      onStructures: (data) => setStructures(Array.isArray(data) ? data : []),
+      onLegendaries: (data) => setLegendaries(Array.isArray(data) ? data : []),
+      onDonators: (data) => setDonators(Array.isArray(data) ? data : []),
+      onPolicies: (data) => setPolicies(Array.isArray(data) ? data : []),
+      onOfficialLinks: (data) => setOfficialLinks(Array.isArray(data) ? data : []),
+      onDonationConfig: (data) => setDonation(data)
+    });
+    return () => unsubscribe();
+  }, [authLoading]);
 
   // --- Font Scale multiplier effect ---
   useEffect(() => {
@@ -622,12 +651,12 @@ export default function App() {
 
   // --- Admin Database Customizations ---
   const handleSaveSong = async () => {
-    if (!newSongTitle || !newSongArtist) {
+    if (!newSongTitle.trim() || !newSongArtist.trim()) {
       triggerNotification("Isi Judul dan Artis terlebih dahulu!", "error");
       return;
     }
 
-    let finalAudio = newSongAudioUrl || "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3";
+    let finalAudio = newSongAudioUrl.trim() || "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3";
     
     if (newSongAudioFile) {
       try {
@@ -638,45 +667,40 @@ export default function App() {
       }
     }
 
-    if (editSongId) {
-      const updateData: Partial<Song> = {
-        title: newSongTitle,
-        artist: newSongArtist,
-        desc: newSongDesc || "Koleksi musik pilihan member.",
-        audio: finalAudio
-      };
-      const success = await updateSong(editSongId, updateData);
-      if (success) {
-        triggerNotification("Lagu berhasil diperbarui di Firestore!", "success");
-        setEditSongId(null);
-        setNewSongTitle("");
-        setNewSongArtist("");
-        setNewSongDesc("");
-        setNewSongAudioUrl("");
-        setNewSongAudioFile(null);
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal memperbarui lagu di Firestore.", "error");
-      }
-    } else {
-      const res = await addSong({
-        title: newSongTitle,
-        artist: newSongArtist,
-        desc: newSongDesc || "Koleksi musik pilihan member.",
-        audio: finalAudio
-      });
+    if (finalAudio.length > 900000) {
+      triggerNotification("Ukuran file MP3 terlalu besar untuk Firestore (maks ~650KB). Gunakan link URL MP3 agar bisa didengar semua orang.", "error");
+      return;
+    }
 
-      if (res) {
-        triggerNotification("Lagu berhasil ditambahkan ke Firestore!", "success");
-        setNewSongTitle("");
-        setNewSongArtist("");
-        setNewSongDesc("");
-        setNewSongAudioUrl("");
-        setNewSongAudioFile(null);
-        loadDatabase();
+    try {
+      if (editSongId) {
+        const updateData: Partial<Song> = {
+          title: newSongTitle.trim(),
+          artist: newSongArtist.trim(),
+          desc: newSongDesc.trim() || "Koleksi musik pilihan member.",
+          audio: finalAudio
+        };
+        await updateSong(editSongId, updateData);
+        triggerNotification("Lagu berhasil diperbarui di Firestore & tampil ke semua orang!", "success");
+        setEditSongId(null);
       } else {
-        triggerNotification("Firestore ditolak. Cadangan lokal diaktifkan.", "error");
+        await addSong({
+          title: newSongTitle.trim(),
+          artist: newSongArtist.trim(),
+          desc: newSongDesc.trim() || "Koleksi musik pilihan member.",
+          audio: finalAudio
+        });
+        triggerNotification("Lagu berhasil ditambahkan ke Firestore & tampil ke semua orang!", "success");
       }
+
+      setNewSongTitle("");
+      setNewSongArtist("");
+      setNewSongDesc("");
+      setNewSongAudioUrl("");
+      setNewSongAudioFile(null);
+      loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menyimpan lagu ke Firestore.", "error");
     }
   };
 
@@ -701,71 +725,54 @@ export default function App() {
 
   const handleDeleteSong = async (id: string) => {
     try {
-      const success = await deleteSong(id);
-      if (success) {
-        triggerNotification("Lagu terhapus dari cloud database.", "info");
-        if (editSongId === id) {
-          handleCancelEditSong();
-        }
-        loadDatabase();
-      } else {
-        // Fallback local update
-        setSongs(prev => prev.filter(s => s.id !== id));
-        triggerNotification("Terhapus lokal (Firestore offline/read-only).", "info");
+      await deleteSong(id);
+      triggerNotification("Lagu terhapus dari cloud database untuk semua orang.", "info");
+      if (editSongId === id) {
+        handleCancelEditSong();
       }
-    } catch (err) {
-      setSongs(prev => prev.filter(s => s.id !== id));
-      triggerNotification("Gagal menghapus dari database, dihapus secara lokal.", "error");
+      loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menghapus lagu dari Firestore.", "error");
     }
   };
 
   const handleSaveEvent = async () => {
-    if (!newEventNama || !newEventLokasi || !newEventDate || !newEventTime) {
+    if (!newEventNama.trim() || !newEventLokasi.trim() || !newEventDate || !newEventTime) {
       triggerNotification("Lengkapi informasi jadwal kegiatan!", "error");
       return;
     }
 
-    if (editEventId) {
-      const updateData: Partial<EventItem> = {
-        nama: newEventNama,
-        lokasi: newEventLokasi,
-        date: newEventDate,
-        time: newEventTime,
-        deskripsi: newEventDeskripsi
-      };
-      const success = await updateEvent(editEventId, updateData);
-      if (success) {
-        triggerNotification("Jadwal acara berhasil diperbarui!", "success");
+    try {
+      if (editEventId) {
+        const updateData: Partial<EventItem> = {
+          nama: newEventNama.trim(),
+          lokasi: newEventLokasi.trim(),
+          date: newEventDate,
+          time: newEventTime,
+          deskripsi: newEventDeskripsi.trim()
+        };
+        await updateEvent(editEventId, updateData);
+        triggerNotification("Jadwal acara berhasil diperbarui untuk semua orang!", "success");
         setEditEventId(null);
-        setNewEventNama("");
-        setNewEventLokasi("");
-        setNewEventDate("");
-        setNewEventTime("");
-        setNewEventDeskripsi("");
-        loadDatabase();
       } else {
-        triggerNotification("Gagal memperbarui jadwal di Firestore.", "error");
+        await addEvent({
+          nama: newEventNama.trim(),
+          lokasi: newEventLokasi.trim(),
+          date: newEventDate,
+          time: newEventTime,
+          deskripsi: newEventDeskripsi.trim()
+        });
+        triggerNotification("Jadwal dipublikasikan ke Firestore untuk semua orang!", "success");
       }
-    } else {
-      const res = await addEvent({
-        nama: newEventNama,
-        lokasi: newEventLokasi,
-        date: newEventDate,
-        time: newEventTime,
-        deskripsi: newEventDeskripsi
-      });
 
-      if (res) {
-        triggerNotification("Jadwal dipublikasikan!", "success");
-        setNewEventNama("");
-        setNewEventLokasi("");
-        setNewEventDate("");
-        setNewEventTime("");
-        setNewEventDeskripsi("");
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal mempublikasikan jadwal.", "error");
-      }
+      setNewEventNama("");
+      setNewEventLokasi("");
+      setNewEventDate("");
+      setNewEventTime("");
+      setNewEventDeskripsi("");
+      loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menyimpan jadwal ke Firestore.", "error");
     }
   };
 
@@ -790,26 +797,19 @@ export default function App() {
 
   const handleDeleteEvent = async (id: string) => {
     try {
-      const success = await deleteEvent(id);
-      if (success) {
-        triggerNotification("Informasi acara dihapus.", "info");
-        if (editEventId === id) {
-          handleCancelEditEvent();
-        }
-        loadDatabase();
-      } else {
-        // Fallback local update
-        setEvents(prev => prev.filter(ev => ev.id !== id));
-        triggerNotification("Jadwal terhapus secara lokal dalam sesi ini.", "info");
+      await deleteEvent(id);
+      triggerNotification("Jadwal acara dihapus dari cloud database.", "info");
+      if (editEventId === id) {
+        handleCancelEditEvent();
       }
-    } catch (err) {
-      setEvents(prev => prev.filter(ev => ev.id !== id));
-      triggerNotification("Gagal menghapus jadwal, dihapus secara lokal.", "error");
+      loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menghapus jadwal dari Firestore.", "error");
     }
   };
 
   const handleAddNewProduct = async () => {
-    if (!newProductNama) {
+    if (!newProductNama.trim()) {
       triggerNotification("Nama produk tidak boleh kosong!", "error");
       return;
     }
@@ -819,26 +819,30 @@ export default function App() {
       finalHarga = "Hubungi Atmin";
     }
 
-    let finalFoto = newProductFotoUrl || "https://images.unsplash.com/photo-1608686207856-001b95cf60ca?auto=format&fit=crop&q=80&w=200&h=200";
+    let finalFoto = newProductFotoUrl.trim() || "https://images.unsplash.com/photo-1608686207856-001b95cf60ca?auto=format&fit=crop&q=80&w=200&h=200";
 
     if (newProductFotoFile) {
       try {
-        finalFoto = await fileToBase64(newProductFotoFile);
-      } catch (err) {
-        triggerNotification("Gagal memproses gambar.", "error");
+        finalFoto = await compressImageToDataUrl(newProductFotoFile, 700, 0.82);
+      } catch (err: any) {
+        triggerNotification(err?.message || "Gagal memproses gambar produk.", "error");
         return;
       }
     }
 
-    const res = await addProduct({
-      nama: newProductNama,
-      harga: finalHarga,
-      desc: newProductDesc,
-      foto: finalFoto
-    });
+    if (finalFoto.length > 900000) {
+      triggerNotification("Ukuran gambar produk terlalu besar (maks 900KB). Gunakan link URL atau foto lebih kecil.", "error");
+      return;
+    }
 
-    if (res) {
-      triggerNotification("Katalog toko siap dirilis!", "success");
+    try {
+      await addProduct({
+        nama: newProductNama.trim(),
+        harga: finalHarga,
+        desc: newProductDesc.trim(),
+        foto: finalFoto
+      });
+      triggerNotification("Katalog toko dirilis ke Firestore & terlihat semua orang!", "success");
       setNewProductNama("");
       setNewProductHarga("");
       setNewProductIsCustomPrice(false);
@@ -847,23 +851,18 @@ export default function App() {
       setNewProductFotoFile(null);
       setProductPreviewUrl("");
       loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menyimpan produk ke Firestore.", "error");
     }
   };
 
   const handleDeleteProduct = async (id: string) => {
     try {
-      const success = await deleteProduct(id);
-      if (success) {
-        triggerNotification("Katalog produk dinonaktifkan.", "info");
-        loadDatabase();
-      } else {
-        // Fallback local update
-        setProducts(prev => prev.filter(p => p.id !== id));
-        triggerNotification("Katalog terhapus secara lokal dalam sesi ini.", "info");
-      }
-    } catch (err) {
-      setProducts(prev => prev.filter(p => p.id !== id));
-      triggerNotification("Gagal menghapus produk, dihapus secara lokal.", "error");
+      await deleteProduct(id);
+      triggerNotification("Katalog produk dihapus dari cloud database.", "info");
+      loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menghapus produk dari Firestore.", "error");
     }
   };
 
@@ -900,16 +899,12 @@ export default function App() {
         benefits: benefitsArr
       };
 
-      const success = await updateDonationConfig(config);
-      if (success) {
-        triggerNotification("Pusat keuangan donasi berhasil diperbarui!", "success");
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal memperbarui data finansial di cloud database.", "error");
-      }
+      await updateDonationConfig(config);
+      triggerNotification("Pusat keuangan donasi berhasil diperbarui di Firestore!", "success");
+      loadDatabase();
     } catch (err: any) {
       console.error("Error saving donation config:", err);
-      triggerNotification(`Terjadi kesalahan: ${err?.message || "Gagal menyimpan"}`, "error");
+      triggerNotification(err?.message || "Gagal menyimpan perubahan finansial.", "error");
     }
   };
 
@@ -925,19 +920,17 @@ export default function App() {
         targetName: donation.targetName,
         goal: donation.goal,
         collected: donation.collected,
-        adminPasscode: trimmedPass
+        adminPasscode: trimmedPass,
+        paymentLink: donation.paymentLink || "",
+        benefits: Array.isArray(donation.benefits) ? donation.benefits : []
       };
 
-      const success = await updateDonationConfig(config);
-      if (success) {
-        triggerNotification("Password rahasia admin berhasil diperbarui!", "success");
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal memperbarui password rahasia kunci keamanan.", "error");
-      }
+      await updateDonationConfig(config);
+      triggerNotification("Password rahasia admin berhasil diperbarui di Firestore!", "success");
+      loadDatabase();
     } catch (err: any) {
       console.error("Error saving security passcode:", err);
-      triggerNotification(`Terjadi kesalahan: ${err?.message || "Gagal menyimpan"}`, "error");
+      triggerNotification(err?.message || "Gagal memperbarui password rahasia.", "error");
     }
   };
 
@@ -953,18 +946,14 @@ export default function App() {
     }
     
     try {
-      const success = await deleteUser(userManageId);
-      if (success) {
-        triggerNotification(`Member "${usr.displayName}" berhasil dihapus dari database sekte!`, "success");
-        setUserManageId("");
-        setDeletingUserUid(null);
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal menghapus member dari database sekte.", "error");
-      }
+      await deleteUser(userManageId);
+      triggerNotification(`Member "${usr.displayName}" berhasil dihapus dari database sekte!`, "success");
+      setUserManageId("");
+      setDeletingUserUid(null);
+      loadDatabase();
     } catch (err: any) {
       console.error("Error deleting user:", err);
-      triggerNotification(`Terjadi kesalahan: ${err?.message || "Gagal menghapus"}`, "error");
+      triggerNotification(err?.message || "Gagal menghapus member dari database.", "error");
     }
   };
 
@@ -979,21 +968,17 @@ export default function App() {
       finalRole = targetUser.role; // lock role level
     }
     try {
-      const ok = await updateUserRoleAndTier(userManageId, finalRole, userManageTier);
-      if (ok) {
-        triggerNotification("Gelar jabatan kustom berhasil disematkan!", "success");
-        if (currentUser && userManageId === currentUser.uid) {
-          setCurrentUser({ ...currentUser, role: finalRole, tier: userManageTier });
-        }
-        setUserManageId("");
-        setUserManageTier("");
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal memperbarui hak akses member di database.", "error");
+      await updateUserRoleAndTier(userManageId, finalRole, userManageTier);
+      triggerNotification("Hak akses & gelar jabatan berhasil disimpan ke Firestore!", "success");
+      if (currentUser && userManageId === currentUser.uid) {
+        setCurrentUser({ ...currentUser, role: finalRole, tier: userManageTier });
       }
+      setUserManageId("");
+      setUserManageTier("");
+      loadDatabase();
     } catch (err: any) {
       console.error("Error updating user system:", err);
-      triggerNotification(`Terjadi kesalahan: ${err?.message || err}`, "error");
+      triggerNotification(err?.message || "Gagal memperbarui hak akses member.", "error");
     }
   };
 
@@ -1030,19 +1015,11 @@ export default function App() {
 
     try {
       if (editStructureId) {
-        const success = await updateStructure(editStructureId, payload);
-        if (success) {
-          triggerNotification("Struktur pengurus diperbarui di cloud database.", "success");
-        } else {
-          triggerNotification("Gagal memperbarui struktur.", "error");
-        }
+        await updateStructure(editStructureId, payload);
+        triggerNotification("Struktur pengurus diperbarui di cloud database.", "success");
       } else {
-        const res = await addStructure(payload);
-        if (res) {
-          triggerNotification("Pengurus baru ditambahkan ke struktur.", "success");
-        } else {
-          triggerNotification("Gagal menambahkan pengurus baru.", "error");
-        }
+        await addStructure(payload);
+        triggerNotification("Pengurus baru ditambahkan ke struktur global.", "success");
       }
       // Reset form
       setEditStructureId("");
@@ -1054,22 +1031,18 @@ export default function App() {
       setStructureFormColor("from-slate-500 to-slate-600");
       setStructureFormBadgeColor("bg-slate-500/10 text-slate-400 border-slate-500/20");
       loadDatabase();
-    } catch (err) {
-      triggerNotification("Terjadi kesalahan saat memproses struktur.", "error");
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menyimpan struktur ke Firestore.", "error");
     }
   };
 
   const handleDeleteStructureItem = async (id: string) => {
     try {
-      const success = await deleteStructure(id);
-      if (success) {
-        triggerNotification("Anggota struktur organisasi dihapus.", "info");
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal menghapus anggota struktur.", "error");
-      }
-    } catch (err) {
-      triggerNotification("Gagal menghapus anggota struktur.", "error");
+      await deleteStructure(id);
+      triggerNotification("Anggota struktur organisasi dihapus dari cloud database.", "info");
+      loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menghapus anggota struktur.", "error");
     }
   };
 
@@ -1103,19 +1076,11 @@ export default function App() {
 
     try {
       if (editLegendaryId) {
-        const success = await updateLegendaryMember(editLegendaryId, payload);
-        if (success) {
-          triggerNotification("Legenda Agung diperbarui di cloud database.", "success");
-        } else {
-          triggerNotification("Gagal memperbarui legenda.", "error");
-        }
+        await updateLegendaryMember(editLegendaryId, payload);
+        triggerNotification("Legenda Agung diperbarui di cloud database.", "success");
       } else {
-        const res = await addLegendaryMember(payload);
-        if (res) {
-          triggerNotification("Legenda Agung baru ditambahkan ke kuil.", "success");
-        } else {
-          triggerNotification("Gagal menambahkan Legenda Agung baru.", "error");
-        }
+        await addLegendaryMember(payload);
+        triggerNotification("Legenda Agung baru ditambahkan ke kuil global.", "success");
       }
       // Reset form
       setEditLegendaryId("");
@@ -1128,22 +1093,18 @@ export default function App() {
       setLegendaryFormColor("from-rose-500 to-red-600");
       setLegendaryFormGlowColor("rgba(244, 63, 94, 0.4)");
       loadDatabase();
-    } catch (err) {
-      triggerNotification("Terjadi kesalahan saat memproses legenda.", "error");
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menyimpan legenda ke Firestore.", "error");
     }
   };
 
   const handleDeleteLegendaryItem = async (id: string) => {
     try {
-      const success = await deleteLegendaryMember(id);
-      if (success) {
-        triggerNotification("Legenda Agung dihapus dari kuil.", "info");
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal menghapus legenda.", "error");
-      }
-    } catch (err) {
-      triggerNotification("Gagal menghapus legenda.", "error");
+      await deleteLegendaryMember(id);
+      triggerNotification("Legenda Agung dihapus dari kuil global.", "info");
+      loadDatabase();
+    } catch (err: any) {
+      triggerNotification(err?.message || "Gagal menghapus legenda.", "error");
     }
   };
 
@@ -1168,15 +1129,11 @@ export default function App() {
 
     try {
       if (editDonatorId) {
-        const success = await updateDonator(editDonatorId, payload);
-        if (success) {
-          triggerNotification("Donatur berhasil diperbarui!", "success");
-        } else {
-          triggerNotification("Gagal memperbarui data donatur.", "error");
-        }
+        await updateDonator(editDonatorId, payload);
+        triggerNotification("Donatur berhasil diperbarui di Firestore!", "success");
       } else {
         await addDonator(payload);
-        triggerNotification("Donatur setia berhasil ditambahkan!", "success");
+        triggerNotification("Donatur setia berhasil ditambahkan ke Firestore!", "success");
       }
 
       // Reset
@@ -1188,7 +1145,7 @@ export default function App() {
       loadDatabase();
     } catch (err: any) {
       console.error(err);
-      triggerNotification("Terjadi kesalahan sistem.", "error");
+      triggerNotification(err?.message || "Gagal menyimpan data donatur.", "error");
     }
   };
 
@@ -1202,17 +1159,13 @@ export default function App() {
 
   const handleDeleteDonatorConfirm = async (id: string) => {
     try {
-      const success = await deleteDonator(id);
-      if (success) {
-        triggerNotification("Donatur berhasil dihapus.", "success");
-        setDeletingDonatorId(null);
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal menghapus donatur.", "error");
-      }
-    } catch (err) {
+      await deleteDonator(id);
+      triggerNotification("Donatur berhasil dihapus dari Firestore.", "success");
+      setDeletingDonatorId(null);
+      loadDatabase();
+    } catch (err: any) {
       console.error(err);
-      triggerNotification("Gagal menghapus.", "error");
+      triggerNotification(err?.message || "Gagal menghapus donatur.", "error");
     }
   };
 
@@ -1239,15 +1192,11 @@ export default function App() {
 
     try {
       if (editPolicyId) {
-        const success = await updateSektePolicy(editPolicyId, payload);
-        if (success) {
-          triggerNotification("Kebijakan berhasil diperbarui!", "success");
-        } else {
-          triggerNotification("Gagal memperbarui data kebijakan.", "error");
-        }
+        await updateSektePolicy(editPolicyId, payload);
+        triggerNotification("Kebijakan berhasil diperbarui di Firestore!", "success");
       } else {
         await addSektePolicy(payload);
-        triggerNotification("Kebijakan sekte baru berhasil ditambah!", "success");
+        triggerNotification("Kebijakan sekte baru berhasil ditambah ke Firestore!", "success");
       }
 
       // Reset
@@ -1256,9 +1205,9 @@ export default function App() {
       setPolicyFormTitle("");
       setPolicyFormContent("");
       loadDatabase();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      triggerNotification("Terjadi kesalahan sistem.", "error");
+      triggerNotification(err?.message || "Gagal menyimpan kebijakan ke Firestore.", "error");
     }
   };
 
@@ -1271,17 +1220,13 @@ export default function App() {
 
   const handleDeletePolicyConfirm = async (id: string) => {
     try {
-      const success = await deleteSektePolicy(id);
-      if (success) {
-        triggerNotification("Kebijakan berhasil dihapus.", "success");
-        setDeletingPolicyId(null);
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal menghapus kebijakan.", "error");
-      }
-    } catch (err) {
+      await deleteSektePolicy(id);
+      triggerNotification("Kebijakan berhasil dihapus dari Firestore.", "success");
+      setDeletingPolicyId(null);
+      loadDatabase();
+    } catch (err: any) {
       console.error(err);
-      triggerNotification("Gagal menghapus.", "error");
+      triggerNotification(err?.message || "Gagal menghapus kebijakan.", "error");
     }
   };
 
@@ -1309,15 +1254,11 @@ export default function App() {
 
     try {
       if (editOfficialLinkId) {
-        const success = await updateOfficialLink(editOfficialLinkId, payload);
-        if (success) {
-          triggerNotification("Tautan berhasil diperbarui!", "success");
-        } else {
-          triggerNotification("Gagal memperbarui data tautan.", "error");
-        }
+        await updateOfficialLink(editOfficialLinkId, payload);
+        triggerNotification("Tautan berhasil diperbarui di Firestore!", "success");
       } else {
         await addOfficialLink(payload);
-        triggerNotification("Tautan baru berhasil ditambahkan!", "success");
+        triggerNotification("Tautan baru berhasil ditambahkan ke Firestore!", "success");
       }
 
       // Reset
@@ -1327,9 +1268,9 @@ export default function App() {
       setOfficialLinkFormDesc("");
       setOfficialLinkFormBadge("WA");
       loadDatabase();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      triggerNotification("Terjadi kesalahan sistem.", "error");
+      triggerNotification(err?.message || "Gagal menyimpan tautan ke Firestore.", "error");
     }
   };
 
@@ -1343,17 +1284,13 @@ export default function App() {
 
   const handleDeleteOfficialLinkConfirm = async (id: string) => {
     try {
-      const success = await deleteOfficialLink(id);
-      if (success) {
-        triggerNotification("Tautan berhasil dihapus.", "success");
-        setDeletingOfficialLinkId(null);
-        loadDatabase();
-      } else {
-        triggerNotification("Gagal menghapus tautan.", "error");
-      }
-    } catch (err) {
+      await deleteOfficialLink(id);
+      triggerNotification("Tautan berhasil dihapus dari Firestore.", "success");
+      setDeletingOfficialLinkId(null);
+      loadDatabase();
+    } catch (err: any) {
       console.error(err);
-      triggerNotification("Gagal menghapus.", "error");
+      triggerNotification(err?.message || "Gagal menghapus tautan.", "error");
     }
   };
 
@@ -1494,29 +1431,25 @@ export default function App() {
       </div>
 
       {/* ── NOTIFICATION COMPONENT ── */}
-      <AnimatePresence>
-        {notification && (
-          <motion.div 
-            initial={{ opacity: 0, y: -20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className={`fixed top-4 md:right-8 left-4 right-4 md:left-auto z-50 p-4 rounded-xl border flex items-center gap-3 backdrop-blur-xl shadow-lg max-w-md ${
-              notification.type === "success" 
-                ? "bg-emerald-950/80 border-emerald-500/30 text-emerald-300" 
-                : notification.type === "error"
-                ? "bg-rose-950/80 border-rose-500/30 text-rose-300"
-                : "bg-cyan-950/80 border-cyan-500/30 text-cyan-300"
-            }`}
-          >
-            <Sparkles className="w-5 h-5 flex-shrink-0 animate-bounce" />
-            <span className="text-xs font-mono">{notification.message}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {notification && (
+        <motion.div 
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className={`fixed top-4 md:right-8 left-4 right-4 md:left-auto z-50 p-4 rounded-xl border flex items-center gap-3 backdrop-blur-xl shadow-lg max-w-md ${
+            notification.type === "success" 
+              ? "bg-emerald-950/80 border-emerald-500/30 text-emerald-300" 
+              : notification.type === "error"
+              ? "bg-rose-950/80 border-rose-500/30 text-rose-300"
+              : "bg-cyan-950/80 border-cyan-500/30 text-cyan-300"
+          }`}
+        >
+          <Sparkles className="w-5 h-5 flex-shrink-0 animate-bounce" />
+          <span className="text-xs font-mono">{notification.message}</span>
+        </motion.div>
+      )}
 
       {/* ── SCREEN CONTROLLER ── */}
       <div className="w-full max-w-6xl z-10 flex-grow flex flex-col justify-center items-center">
-        <AnimatePresence mode="wait">
           
           {/* SCREEN 1: WELCOME */}
           {screen === "welcome" && (
@@ -1567,7 +1500,7 @@ export default function App() {
                             {currentUser.displayName || "Member"}
                             {(currentUser.role === "admin" || currentUser.role === "owner") && (
                               <span className="text-[8px] bg-rose-950/80 text-rose-400 border border-rose-800/30 px-2 py-0.5 rounded font-bold uppercase tracking-wider">
-                                {(currentUser.role || "admin").toUpperCase()}
+                                {String(currentUser.role || "admin").toUpperCase()}
                               </span>
                             )}
                           </div>
@@ -1778,7 +1711,7 @@ export default function App() {
                   <div className="text-left">
                     <span className="block text-[10px] text-slate-500 uppercase tracking-wider font-semibold">Identitas Terhubung</span>
                     <span className="font-mono text-xs font-semibold text-slate-200">
-                      {currentUser?.displayName || "Tamu Sekte"} <span className="text-indigo-400 opacity-90">[{currentUser?.role?.toUpperCase() || "GUEST"}]</span>
+                      {currentUser?.displayName || "Tamu Sekte"} <span className="text-indigo-400 opacity-90">[{String(currentUser?.role || "GUEST").toUpperCase()}]</span>
                     </span>
                   </div>
                 </div>
@@ -1891,71 +1824,70 @@ export default function App() {
                         {((structures && structures.length > 0) ? structures : originalMembers).map((member, idx) => (
                           <div key={idx} className="glass-panel p-5 rounded-xl border border-white/5 flex gap-4 hover:border-purple-500/40 transition-colors">
                             <div className={`w-12 h-12 rounded-xl flex items-center justify-center font-bold font-mono text-white text-lg bg-gradient-to-br ${member.color || "from-purple-600 to-indigo-600"} shadow-lg overflow-hidden flex-shrink-0`}>
-                              {isImageAvatar(member.avatar) ? (
-                                <img src={member.avatar} alt={member.name} className="w-full h-full object-cover" />
-                              ) : (
-                                member.avatar || member.name.substring(0, 2).toUpperCase()
-                              )}
-                            </div>
-                            <div className="flex-grow">
-                              <div className="flex items-center justify-between">
-                                <h4 className="text-sm font-bold font-mono text-white">{member.name}</h4>
-                                <span className={`text-[9px] px-2 py-0.5 rounded border uppercase ${member.badgeColor}`}>
-                                  {member.role}
-                                </span>
-                              </div>
-                              <p className="text-[10px] text-cyan-400 font-mono mt-0.5">{member.title}</p>
-                              <p className="text-xs text-slate-400 mt-2 line-clamp-3 leading-relaxed">
-                                {member.desc}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* TAB 2: REGISTERED & LEGENDARY AGUNG MEMBERS */}
-                  {selectedTabMember === "daftar" && (
-                    <div className="glass-panel rounded-2xl p-6 border border-white/5 flex flex-col flex-grow">
-                      <div className="mb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                        <div>
-                          <h2 className="text-xl font-bold font-mono text-purple-400 flex items-center gap-2">
-                            <span>🎭</span> MEMBER YANG AGUNG
-                          </h2>
-                          <p className="text-slate-400 text-xs italic">Beberapa List Member SSO</p>
-                        </div>
-                        <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/40 border border-cyan-800/40 px-2 py-1 rounded">
-                          Total: {((legendaries && legendaries.length > 0) ? legendaries : originalAgungMembers).length} Legenda
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                        {((legendaries && legendaries.length > 0) ? legendaries : originalAgungMembers).map((member) => (
-                          <button 
-                            key={member.id}
-                            onClick={() => setSelectedMemberId(member.id)}
-                            className="text-left glass-panel p-4 rounded-xl border border-white/5 hover:border-purple-500/50 hover:bg-slate-900/30 transition-all cursor-pointer group"
-                          >
-                            <div className="flex items-center gap-3">
-                              <div className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold text-sm bg-gradient-to-tr ${member.color || "from-purple-600 to-indigo-600"} text-white shadow-lg group-hover:scale-105 transition-transform overflow-hidden flex-shrink-0`}>
                                 {isImageAvatar(member.avatar) ? (
                                   <img src={member.avatar} alt={member.name} className="w-full h-full object-cover" />
                                 ) : (
-                                  member.avatar || member.name.substring(0, 2).toUpperCase()
+                                  member.avatar || String(member.name || "SS").substring(0, 2).toUpperCase()
                                 )}
                               </div>
-                              <div>
-                                <h4 className="text-xs font-bold text-white font-mono group-hover:text-purple-300 transition-colors">{member.name}</h4>
-                                <span className="text-[9px] text-emerald-400 font-mono bg-emerald-950/40 px-1.5 py-0.5 border border-emerald-800/20 rounded uppercase">{member.tier}</span>
+                              <div className="flex-grow">
+                                <div className="flex items-center justify-between">
+                                  <h4 className="text-sm font-bold font-mono text-white">{member.name}</h4>
+                                  <span className={`text-[9px] px-2 py-0.5 rounded border uppercase ${member.badgeColor}`}>
+                                    {member.role}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] text-cyan-400 font-mono mt-0.5">{member.title}</p>
+                                <p className="text-xs text-slate-400 mt-2 line-clamp-3 leading-relaxed">
+                                  {member.desc}
+                                </p>
                               </div>
                             </div>
-                          </button>
-                        ))}
+                          ))}
+                        </div>
                       </div>
+                    )}
 
-                      {/* Detail Pop-up inside if selected */}
-                      <AnimatePresence>
+                    {/* TAB 2: REGISTERED & LEGENDARY AGUNG MEMBERS */}
+                    {selectedTabMember === "daftar" && (
+                      <div className="glass-panel rounded-2xl p-6 border border-white/5 flex flex-col flex-grow">
+                        <div className="mb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                          <div>
+                            <h2 className="text-xl font-bold font-mono text-purple-400 flex items-center gap-2">
+                              <span>🎭</span> MEMBER YANG AGUNG
+                            </h2>
+                            <p className="text-slate-400 text-xs italic">Beberapa List Member SSO</p>
+                          </div>
+                          <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/40 border border-cyan-800/40 px-2 py-1 rounded">
+                            Total: {((legendaries && legendaries.length > 0) ? legendaries : originalAgungMembers).length} Legenda
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                          {((legendaries && legendaries.length > 0) ? legendaries : originalAgungMembers).map((member) => (
+                            <button 
+                              key={member.id}
+                              onClick={() => setSelectedMemberId(member.id)}
+                              className="text-left glass-panel p-4 rounded-xl border border-white/5 hover:border-purple-500/50 hover:bg-slate-900/30 transition-all cursor-pointer group"
+                            >
+                              <div className="flex items-center gap-3">
+                                <div className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold text-sm bg-gradient-to-tr ${member.color || "from-purple-600 to-indigo-600"} text-white shadow-lg group-hover:scale-105 transition-transform overflow-hidden flex-shrink-0`}>
+                                  {isImageAvatar(member.avatar) ? (
+                                    <img src={member.avatar} alt={member.name} className="w-full h-full object-cover" />
+                                  ) : (
+                                    member.avatar || String(member.name || "LG").substring(0, 2).toUpperCase()
+                                  )}
+                                </div>
+                                <div>
+                                  <h4 className="text-xs font-bold text-white font-mono group-hover:text-purple-300 transition-colors">{member.name}</h4>
+                                  <span className="text-[9px] text-emerald-400 font-mono bg-emerald-950/40 px-1.5 py-0.5 border border-emerald-800/20 rounded uppercase">{member.tier}</span>
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Detail Pop-up inside if selected */}
                         {selectedMemberId && (() => {
                           const mb = ((legendaries && legendaries.length > 0) ? legendaries : originalAgungMembers).find(m => m.id === selectedMemberId);
                           if (!mb) return null;
@@ -1963,7 +1895,6 @@ export default function App() {
                             <motion.div 
                               initial={{ opacity: 0, y: 10 }}
                               animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, y: 10 }}
                               className="mt-6 border-t border-purple-950/50 pt-6"
                             >
                               <div className="relative glass-panel rounded-2xl p-5 border border-purple-500/30 text-left">
@@ -1978,7 +1909,7 @@ export default function App() {
                                     {isImageAvatar(mb.avatar) ? (
                                       <img src={mb.avatar} alt={mb.name} className="w-full h-full object-cover" />
                                     ) : (
-                                      mb.avatar || mb.name.substring(0, 2).toUpperCase()
+                                      mb.avatar || String(mb.name || "LG").substring(0, 2).toUpperCase()
                                     )}
                                   </div>
                                   <div>
@@ -2008,7 +1939,6 @@ export default function App() {
                             </motion.div>
                           );
                         })()}
-                      </AnimatePresence>
                     </div>
                   )}
 
@@ -2578,7 +2508,7 @@ export default function App() {
               </button>
 
               <div className="glass-panel p-6 rounded-[2rem] border border-rose-900/30">
-                <div className="flex justify-between items-center mb-6 border-b border-rose-950/40 pb-4">
+                <div className="flex justify-between items-center mb-4 border-b border-rose-950/40 pb-4">
                   <div className="flex items-center gap-3">
                     <Shield className="w-6 h-6 text-rose-500" />
                     <div>
@@ -2595,6 +2525,34 @@ export default function App() {
                     <RefreshCw className="w-4 h-4" />
                   </button>
                 </div>
+
+                {/* CLOUD SYNC STATUS BANNER */}
+                {isCloudAdminActive ? (
+                  <div className="mb-5 p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 flex items-start gap-3 text-left">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 mt-1 flex-shrink-0 animate-pulse" />
+                    <div className="text-[11px] font-mono text-emerald-200 leading-relaxed">
+                      <span className="font-bold text-emerald-300 block">CLOUD SYNC AKTIF — REAL-TIME GLOBAL</span>
+                      Login Google ({currentUser?.email}) terverifikasi sebagai {String(currentUser?.role || "admin").toUpperCase()}. Setiap perubahan yang Anda simpan langsung masuk ke Cloud Firestore dan otomatis terlihat oleh semua pengunjung portal secara real-time.
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mb-5 p-4 rounded-2xl bg-amber-950/35 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left">
+                    <div className="flex items-start gap-2.5 text-[11px] font-mono text-amber-200 leading-relaxed">
+                      <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-amber-300 block">AKSES TERBATAS (PASSCODE / TAMU)</span>
+                        Untuk mengubah database global agar terlihat ke semua orang, Anda wajib login dengan akun Google yang berstatus Admin atau Owner.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setScreen("welcome")}
+                      className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono text-[10px] font-bold uppercase tracking-wider cursor-pointer flex-shrink-0"
+                    >
+                      Login Google
+                    </button>
+                  </div>
+                )}
 
                 {/* TAB NAVIGATION FOR ADMIN PANEL */}
                 <div className="flex border-b border-white/5 mb-6 font-mono text-xs overflow-x-auto gap-1 scrollbar-width-none">
@@ -2681,13 +2639,11 @@ export default function App() {
                 </div>
 
                 {/* Sub Forms Body */}
-                <AnimatePresence mode="wait">
                   {activeAdminTab === "donasi-users" && (
                     <motion.div
                       key="tab-donasi-users"
                       initial={{ opacity: 0, y: 5 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -5 }}
                       className="space-y-6 text-left"
                     >
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -2798,7 +2754,7 @@ Hak Istimewa merequest lagu prioritas."
                                   <option value="">-- Pilih Member Terdaftar ({allRegisteredUsers.length}) --</option>
                                   {allRegisteredUsers.map((u, idx) => (
                                     <option key={u.uid || idx} value={u.uid}>
-                                      {u.displayName || "Anonym"} ({u.email || "No Email"}) — [{(u.role || "member").toUpperCase()}]
+                                      {u.displayName || "Anonym"} ({u.email || "No Email"}) — [{String(u.role || "member").toUpperCase()}]
                                     </option>
                                   ))}
                                 </select>
@@ -4518,8 +4474,6 @@ Hak Istimewa merequest lagu prioritas."
                       </div>
                     </motion.div>
                   )}
-                </AnimatePresence>
-
                 <div className="mt-8 text-center border-t border-rose-950/20 pt-5">
                   <button 
                     onClick={() => setScreen("hub")}
@@ -4532,244 +4486,231 @@ Hak Istimewa merequest lagu prioritas."
             </motion.div>
           )}
 
-        </AnimatePresence>
       </div>
 
       {/* ── MODAL A: PASSWORD SECURITY POP-UP ── */}
-      <AnimatePresence>
-        {showPasscodeModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
-            <motion.div 
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              className="relative glass-panel rounded-3xl p-6 md:p-8 border border-rose-500/30 w-full max-w-sm text-center shadow-lg"
-            >
-              <div className="w-12 h-12 rounded-xl bg-rose-950/40 border border-rose-700/30 flex justify-center items-center text-rose-400 mx-auto mb-4">
-                <Lock className="w-5 h-5 animate-bounce" />
-              </div>
-              <span className="text-[10px] font-mono text-rose-400 tracking-[0.2em] font-bold block mb-1">ADMINISTRATIVE SECURITY LOCK</span>
-              <h3 className="text-lg font-bold text-white mb-2 font-mono">KODE OTENTIKASI</h3>
-              <p className="text-slate-400 text-xs leading-relaxed mb-6">
-                Masukkan password rahasianya
-              </p>
+      {showPasscodeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
+          <motion.div 
+            initial={{ scale: 0.94, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="relative glass-panel rounded-3xl p-6 md:p-8 border border-rose-500/30 w-full max-w-sm text-center shadow-lg"
+          >
+            <div className="w-12 h-12 rounded-xl bg-rose-950/40 border border-rose-700/30 flex justify-center items-center text-rose-400 mx-auto mb-4">
+              <Lock className="w-5 h-5 animate-bounce" />
+            </div>
+            <span className="text-[10px] font-mono text-rose-400 tracking-[0.2em] font-bold block mb-1">ADMINISTRATIVE SECURITY LOCK</span>
+            <h3 className="text-lg font-bold text-white mb-2 font-mono">KODE OTENTIKASI</h3>
+            <p className="text-slate-400 text-xs leading-relaxed mb-6">
+              Masukkan password rahasianya
+            </p>
 
-              <div className="input-wrapper">
+            <div className="input-wrapper">
+              <input 
+                type="password"
+                placeholder="••••••••"
+                value={passcodeInput}
+                onChange={(e) => {
+                  setPasscodeInput(e.target.value);
+                  setPasscodeError(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSubmitPasscode();
+                }}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white text-center font-mono placeholder:text-slate-700 outline-none"
+                autoFocus
+              />
+            </div>
+
+            {passcodeError && (
+              <div className="flex items-center justify-center gap-1.5 p-2 bg-rose-950/50 border border-rose-800/30 text-rose-400 rounded-lg text-xs font-mono mb-4 animate-shake">
+                <AlertCircle className="w-3.5 h-3.5" /> Kode verifikasi ditolak!
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button 
+                onClick={() => setShowPasscodeModal(false)}
+                className="flex-1 py-2 rounded-xl border border-slate-800 hover:bg-slate-900 cursor-pointer text-xs font-mono text-slate-400"
+              >
+                BATAL
+              </button>
+              <button 
+                onClick={handleSubmitPasscode}
+                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 cursor-pointer text-xs font-mono text-black font-bold"
+              >
+                VERIFIKASI
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* ── MODAL B: MANUAL GUEST REGISTER FLOW ── */}
+      {showGuestModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
+          <motion.div 
+            initial={{ scale: 0.94, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="relative glass-panel rounded-3xl p-6 border border-purple-500/30 w-full max-w-sm text-center"
+          >
+            <div className="w-12 h-12 rounded-xl bg-purple-950/40 border border-purple-700/30 flex justify-center items-center text-purple-400 mx-auto mb-4">
+              <User className="w-5 h-5" />
+            </div>
+            <h3 className="text-lg font-bold text-white mb-2 font-mono">MASUK SECARA INSTAN</h3>
+            <p className="text-slate-400 text-xs leading-relaxed mb-6">
+              Tuliskan nama Anda untuk didaftarkan sebagai guest member SSO dalam sesi browser ini.
+            </p>
+
+            <form onSubmit={handleGuestSignIn} className="space-y-4 text-left">
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1 font-mono">NICKNAME MEMBER</label>
                 <input 
-                  type="password"
-                  placeholder="••••••••"
-                  value={passcodeInput}
-                  onChange={(e) => {
-                    setPasscodeInput(e.target.value);
-                    setPasscodeError(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleSubmitPasscode();
-                  }}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white text-center font-mono placeholder:text-slate-700 outline-none"
-                  autoFocus
+                  type="text"
+                  required
+                  placeholder="Contoh: Ksatria Jamur"
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white placeholder:text-slate-600 outline-none font-mono"
                 />
               </div>
 
-              {passcodeError && (
-                <div className="flex items-center justify-center gap-1.5 p-2 bg-rose-950/50 border border-rose-800/30 text-rose-400 rounded-lg text-xs font-mono mb-4 animate-shake">
-                  <AlertCircle className="w-3.5 h-3.5" /> Kode verifikasi ditolak!
-                </div>
-              )}
-
               <div className="flex gap-2">
                 <button 
-                  onClick={() => setShowPasscodeModal(false)}
+                  type="button"
+                  onClick={() => setShowGuestModal(false)}
                   className="flex-1 py-2 rounded-xl border border-slate-800 hover:bg-slate-900 cursor-pointer text-xs font-mono text-slate-400"
                 >
                   BATAL
                 </button>
                 <button 
-                  onClick={handleSubmitPasscode}
-                  className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 cursor-pointer text-xs font-mono text-black font-bold"
+                  type="submit"
+                  className="flex-1 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 cursor-pointer text-xs font-mono text-black font-bold"
                 >
-                  VERIFIKASI
+                  MASUK PORTAL
                 </button>
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ── MODAL B: MANUAL GUEST REGISTER FLOW ── */}
-      <AnimatePresence>
-        {showGuestModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
-            <motion.div 
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              className="relative glass-panel rounded-3xl p-6 border border-purple-500/30 w-full max-w-sm text-center"
-            >
-              <div className="w-12 h-12 rounded-xl bg-purple-950/40 border border-purple-700/30 flex justify-center items-center text-purple-400 mx-auto mb-4">
-                <User className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-bold text-white mb-2 font-mono">MASUK SECARA INSTAN</h3>
-              <p className="text-slate-400 text-xs leading-relaxed mb-6">
-                Tuliskan nama Anda untuk didaftarkan sebagai guest member SSO dalam sesi browser ini.
-              </p>
-
-              <form onSubmit={handleGuestSignIn} className="space-y-4 text-left">
-                <div>
-                  <label className="block text-[10px] text-slate-400 mb-1 font-mono">NICKNAME MEMBER</label>
-                  <input 
-                    type="text"
-                    required
-                    placeholder="Contoh: Ksatria Jamur"
-                    value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white placeholder:text-slate-600 outline-none font-mono"
-                  />
-                </div>
-
-                <div className="flex gap-2">
-                  <button 
-                    type="button"
-                    onClick={() => setShowGuestModal(false)}
-                    className="flex-1 py-2 rounded-xl border border-slate-800 hover:bg-slate-900 cursor-pointer text-xs font-mono text-slate-400"
-                  >
-                    BATAL
-                  </button>
-                  <button 
-                    type="submit"
-                    className="flex-1 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 cursor-pointer text-xs font-mono text-black font-bold"
-                  >
-                    MASUK PORTAL
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            </form>
+          </motion.div>
+        </div>
+      )}
 
       {/* ── MODAL C: PREFERENCES / MOBILE SETTINGS ── */}
-      <AnimatePresence>
-        {showSettingsModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-            <motion.div 
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              className="relative glass-panel rounded-3xl p-6 border border-cyan-500/30 w-full max-w-sm text-center"
-            >
-              <div className="w-12 h-12 rounded-xl bg-cyan-950/40 border border-cyan-700/30 flex justify-center items-center text-cyan-400 mx-auto mb-4">
-                <Smartphone className="w-5 h-5 animate-pulse" />
+      {showSettingsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
+          <motion.div 
+            initial={{ scale: 0.94, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="relative glass-panel rounded-3xl p-6 border border-cyan-500/30 w-full max-w-sm text-center"
+          >
+            <div className="w-12 h-12 rounded-xl bg-cyan-950/40 border border-cyan-700/30 flex justify-center items-center text-cyan-400 mx-auto mb-4">
+              <Smartphone className="w-5 h-5 animate-pulse" />
+            </div>
+            <h3 className="text-lg font-bold text-white mb-1 font-mono">OPTIMASI TAMPILAN</h3>
+            <p className="text-slate-400 text-xs leading-relaxed mb-6">
+              Sesuaikan ukuran teks demi kenyamanan navigasi di browser mobile Anda.
+            </p>
+
+            <div className="space-y-4">
+              <div className="flex justify-between items-center bg-black/40 p-3 rounded-lg border border-white/5 text-xs font-mono">
+                <span>Skala Font Sekarang</span>
+                <span className="text-cyan-400 font-bold">{Math.round(fontSizeMultiplier * 100)}%</span>
               </div>
-              <h3 className="text-lg font-bold text-white mb-1 font-mono">OPTIMASI TAMPILAN</h3>
-              <p className="text-slate-400 text-xs leading-relaxed mb-6">
-                Sesuaikan ukuran teks demi kenyamanan navigasi di browser mobile Anda.
-              </p>
 
-              <div className="space-y-4">
-                <div className="flex justify-between items-center bg-black/40 p-3 rounded-lg border border-white/5 text-xs font-mono">
-                  <span>Skala Font Sekarang</span>
-                  <span className="text-cyan-400 font-bold">{Math.round(fontSizeMultiplier * 100)}%</span>
-                </div>
-
-                <div className="flex gap-2">
-                  <button 
-                    onClick={() => setFontSizeMultiplier(prev => Math.max(prev - 0.1, 0.8))}
-                    className="flex-1 py-2.5 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-white rounded-xl text-xs font-mono font-bold cursor-pointer"
-                  >
-                    - JAUHKAN (KECIL)
-                  </button>
-                  <button 
-                    onClick={() => setFontSizeMultiplier(prev => Math.min(prev + 0.1, 1.4))}
-                    className="flex-1 py-2.5 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-white rounded-xl text-xs font-mono font-bold cursor-pointer"
-                  >
-                    + DEKATKAN (BESAR)
-                  </button>
-                </div>
-
+              <div className="flex gap-2">
                 <button 
-                  onClick={() => setFontSizeMultiplier(1.0)}
-                  className="w-full py-1.5 border border-dashed border-slate-700 text-slate-400 hover:text-white rounded-lg text-[10px] font-mono cursor-pointer"
+                  onClick={() => setFontSizeMultiplier(prev => Math.max(prev - 0.1, 0.8))}
+                  className="flex-1 py-2.5 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-white rounded-xl text-xs font-mono font-bold cursor-pointer"
                 >
-                  Kembalikan ke Ukuran Standar (100%)
+                  - JAUHKAN (KECIL)
+                </button>
+                <button 
+                  onClick={() => setFontSizeMultiplier(prev => Math.min(prev + 0.1, 1.4))}
+                  className="flex-1 py-2.5 bg-slate-900 border border-slate-800 hover:bg-slate-800 text-white rounded-xl text-xs font-mono font-bold cursor-pointer"
+                >
+                  + DEKATKAN (BESAR)
                 </button>
               </div>
 
               <button 
-                onClick={() => setShowSettingsModal(false)}
-                className="mt-6 w-full py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold font-mono text-xs tracking-wider rounded-xl cursor-pointer"
+                onClick={() => setFontSizeMultiplier(1.0)}
+                className="w-full py-1.5 border border-dashed border-slate-700 text-slate-400 hover:text-white rounded-lg text-[10px] font-mono cursor-pointer"
               >
-                Sembunyikan Menu
+                Kembalikan ke Ukuran Standar (100%)
               </button>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            </div>
+
+            <button 
+              onClick={() => setShowSettingsModal(false)}
+              className="mt-6 w-full py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold font-mono text-xs tracking-wider rounded-xl cursor-pointer"
+            >
+              Sembunyikan Menu
+            </button>
+          </motion.div>
+        </div>
+      )}
 
       {/* ── MODAL D: CHANGELOG HISTORIES ── */}
-      <AnimatePresence>
-        {showChangelogModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
-            <motion.div 
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              className="relative glass-panel rounded-3xl p-6 md:p-8 border border-purple-500/30 w-full max-w-lg text-left flex flex-col max-h-[85vh]"
+      {showChangelogModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
+          <motion.div 
+            initial={{ scale: 0.94, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="relative glass-panel rounded-3xl p-6 md:p-8 border border-purple-500/30 w-full max-w-lg text-left flex flex-col max-h-[85vh]"
+          >
+            <button 
+              onClick={() => setShowChangelogModal(false)}
+              className="absolute top-4 right-4 p-2 text-slate-400 hover:text-red-400 transition-colors"
             >
-              <button 
-                onClick={() => setShowChangelogModal(false)}
-                className="absolute top-4 right-4 p-2 text-slate-400 hover:text-red-400 transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <X className="w-5 h-5" />
+            </button>
 
-              <h3 className="text-lg font-bold text-white mb-1 font-mono flex items-center gap-2">
-                <Compass className="w-5 h-5 text-purple-400" /> RIWAYAT PEMBARUAN SISTEM
-              </h3>
-              <p className="text-slate-400 text-xs leading-relaxed mb-3">
-                Changelog historis dan jadwal pembaruan portal SSO.
-              </p>
+            <h3 className="text-lg font-bold text-white mb-1 font-mono flex items-center gap-2">
+              <Compass className="w-5 h-5 text-purple-400" /> RIWAYAT PEMBARUAN SISTEM
+            </h3>
+            <p className="text-slate-400 text-xs leading-relaxed mb-3">
+              Changelog historis dan jadwal pembaruan portal SSO.
+            </p>
 
-              <div className="mb-4 px-3 py-2 rounded-xl bg-indigo-950/30 border border-indigo-500/20 flex items-center justify-between text-[11px] font-mono">
-                <span className="text-indigo-300 font-bold">Versi Aktif: {APP_VERSION}</span>
-                <span className="text-slate-300">Update: {APP_UPDATED_AT}</span>
-              </div>
+            <div className="mb-4 px-3 py-2 rounded-xl bg-indigo-950/30 border border-indigo-500/20 flex items-center justify-between text-[11px] font-mono">
+              <span className="text-indigo-300 font-bold">Versi Aktif: {APP_VERSION}</span>
+              <span className="text-slate-300">Update: {APP_UPDATED_AT}</span>
+            </div>
 
-              <div className="space-y-4 overflow-y-auto flex-grow pr-2 scrollbar-width-thin">
-                {changelogs.map((log, idx) => (
-                  <div key={idx} className="p-4 rounded-xl border border-white/5 bg-slate-900/30">
-                    <div className="flex justify-between items-start gap-2 mb-2">
-                      <div>
-                        <span className="font-mono text-xs font-bold text-white block">{log.version}</span>
-                        {log.updatedAt && (
-                          <span className="font-mono text-[10px] text-slate-400">Diperbarui: {log.updatedAt}</span>
-                        )}
-                      </div>
-                      {log.status === "new" && (
-                        <span className="text-[8px] bg-cyan-950 text-cyan-300 border border-cyan-800/40 px-1.5 py-0.5 rounded font-mono uppercase font-bold flex-shrink-0">LATEST</span>
+            <div className="space-y-4 overflow-y-auto flex-grow pr-2 scrollbar-width-thin">
+              {changelogs.map((log, idx) => (
+                <div key={idx} className="p-4 rounded-xl border border-white/5 bg-slate-900/30">
+                  <div className="flex justify-between items-start gap-2 mb-2">
+                    <div>
+                      <span className="font-mono text-xs font-bold text-white block">{log.version}</span>
+                      {log.updatedAt && (
+                        <span className="font-mono text-[10px] text-slate-400">Diperbarui: {log.updatedAt}</span>
                       )}
                     </div>
-                    <ul className="text-xs text-slate-300 space-y-2 list-none pl-1">
-                      {log.items.map((item, i) => (
-                        <li key={i} className="relative pl-3">
-                          <span className="absolute left-0 text-purple-400">•</span> {item}
-                        </li>
-                      ))}
-                    </ul>
+                    {log.status === "new" && (
+                      <span className="text-[8px] bg-cyan-950 text-cyan-300 border border-cyan-800/40 px-1.5 py-0.5 rounded font-mono uppercase font-bold flex-shrink-0">LATEST</span>
+                    )}
                   </div>
-                ))}
-              </div>
+                  <ul className="text-xs text-slate-300 space-y-2 list-none pl-1">
+                    {log.items.map((item, i) => (
+                      <li key={i} className="relative pl-3">
+                        <span className="absolute left-0 text-purple-400">•</span> {item}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
 
-              <button 
-                onClick={() => setShowChangelogModal(false)}
-                className="mt-6 w-full py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold font-mono text-xs tracking-wider rounded-xl cursor-pointer text-center"
-              >
-                Tutup Catatan
-              </button>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            <button 
+              onClick={() => setShowChangelogModal(false)}
+              className="mt-6 w-full py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold font-mono text-xs tracking-wider rounded-xl cursor-pointer text-center"
+            >
+              Tutup Catatan
+            </button>
+          </motion.div>
+        </div>
+      )}
 
       {/* ── FOOTER CREDIT ── */}
       <footer className="mt-auto pt-12 z-10 text-center text-[10px] font-mono text-slate-500 select-none flex flex-col items-center gap-1.5">

@@ -210,10 +210,20 @@ export const originalAgungMembers = [
   }
 ];
 
-export const APP_VERSION = "v1.0.3";
-export const APP_UPDATED_AT = "30 Nov 2026 · 19:15 WIB";
+export const APP_VERSION = "v1.0.4";
+export const APP_UPDATED_AT = "1 Des 2026 · 03:50 WIB";
 
 export const changelogs = [
+  {
+    version: "v1.0.4 — Fix Gangguan Tampilan & Real-Time Cloud Sync",
+    updatedAt: "1 Des 2026 · 03:50 WIB",
+    items: [
+      "Perbaikan Gangguan Tampilan (React 19): Menghapus transisi AnimatePresence yang memicu crash removeChild saat perpindahan layar, notifikasi, atau login cepat, serta mengamankan pembacaan cache lokal.",
+      "Sinkronisasi Real-Time Global: Setiap perubahan oleh Admin/Owner di Panel Kontrol kini langsung tersinkronisasi via Firestore onSnapshot ke seluruh pengunjung secara langsung.",
+      "Validasi Ketat Penulisan Cloud & Kompresi Toko: Menolak simpanan lokal palsu untuk sesi Passcode/Tamu tanpa akun Google Admin/Owner, serta mengompresi foto produk toko otomatis."
+    ],
+    status: "new"
+  },
   {
     version: "v1.0.3 — Fix Login Google & Pilih Akun",
     updatedAt: "30 Nov 2026 · 19:15 WIB",
@@ -221,7 +231,7 @@ export const changelogs = [
       "Pemilih Akun Google Otomatis: Menambahkan opsi pilih akun (select_account) saat login dengan Google.",
       "Tidak Lagi Dipaksa Mode Tamu: Kegagalan popup/domain tidak lagi otomatis membuka Mode Tamu, melainkan menampilkan penyebab error dan opsi buka di tab baru."
     ],
-    status: "new"
+    status: "past"
   },
   {
     version: "v1.0.2 — Upload Foto Struktur & Member Agung",
