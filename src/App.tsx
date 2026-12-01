@@ -243,7 +243,6 @@ export default function App() {
   const [officialLinkFormUrl, setOfficialLinkFormUrl] = useState("");
   const [officialLinkFormDesc, setOfficialLinkFormDesc] = useState("");
   const [officialLinkFormBadge, setOfficialLinkFormBadge] = useState("WA");
-  const [deletingOfficialLinkId, setDeletingOfficialLinkId] = useState<string | null>(null);
 
   const [userManageId, setUserManageId] = useState("");
   const [userManageRole, setUserManageRole] = useState<"member" | "admin" | "owner">("member");
@@ -285,8 +284,12 @@ export default function App() {
 
   // --- Custom iframe-proof delete confirmation state ---
   const [deletingUserUid, setDeletingUserUid] = useState<string | null>(null);
-  const [deletingDonatorId, setDeletingDonatorId] = useState<string | null>(null);
-  const [deletingPolicyId, setDeletingPolicyId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    category: string;
+    label: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [isConfirmDeleting, setIsConfirmDeleting] = useState(false);
 
   // --- Audio Player Engine ---
   const [playingIndex, setPlayingIndex] = useState<number>(-1);
@@ -1185,7 +1188,6 @@ export default function App() {
     try {
       await deleteDonator(id);
       triggerNotification("Donatur berhasil dihapus dari Firestore.", "success");
-      setDeletingDonatorId(null);
       loadDatabase();
     } catch (err: any) {
       console.error(err);
@@ -1246,7 +1248,6 @@ export default function App() {
     try {
       await deleteSektePolicy(id);
       triggerNotification("Kebijakan berhasil dihapus dari Firestore.", "success");
-      setDeletingPolicyId(null);
       loadDatabase();
     } catch (err: any) {
       console.error(err);
@@ -1310,7 +1311,6 @@ export default function App() {
     try {
       await deleteOfficialLink(id);
       triggerNotification("Tautan berhasil dihapus dari Firestore.", "success");
-      setDeletingOfficialLinkId(null);
       loadDatabase();
     } catch (err: any) {
       console.error(err);
@@ -3085,7 +3085,12 @@ Hak Istimewa merequest lagu prioritas."
                                     <Edit className="w-3.5 h-3.5" />
                                   </button>
                                   <button 
-                                    onClick={() => handleDeleteSong(s.id)} 
+                                    type="button"
+                                    onClick={() => setPendingDelete({
+                                      category: "Lagu",
+                                      label: s.title,
+                                      onConfirm: () => handleDeleteSong(s.id)
+                                    })} 
                                     className="text-red-400 hover:text-red-300 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors flex items-center justify-center min-w-[28px] min-h-[28px]"
                                     title="Hapus Lagu"
                                   >
@@ -3214,7 +3219,12 @@ Hak Istimewa merequest lagu prioritas."
                                     <Edit className="w-3.5 h-3.5" />
                                   </button>
                                   <button 
-                                    onClick={() => handleDeleteEvent(ev.id)} 
+                                    type="button"
+                                    onClick={() => setPendingDelete({
+                                      category: "Jadwal Acara",
+                                      label: ev.nama,
+                                      onConfirm: () => handleDeleteEvent(ev.id)
+                                    })} 
                                     className="text-red-400 hover:text-red-300 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors flex items-center justify-center min-w-[28px] min-h-[28px]"
                                     title="Hapus Jadwal"
                                   >
@@ -3389,7 +3399,12 @@ Hak Istimewa merequest lagu prioritas."
                                   </div>
                                 </div>
                                 <button 
-                                  onClick={() => handleDeleteProduct(p.id)} 
+                                  type="button"
+                                  onClick={() => setPendingDelete({
+                                    category: "Produk Toko",
+                                    label: p.nama,
+                                    onConfirm: () => handleDeleteProduct(p.id)
+                                  })} 
                                   className="text-red-400 hover:text-red-300 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors flex items-center justify-center min-w-[28px] min-h-[28px] flex-shrink-0"
                                   title="Hapus Produk"
                                 >
@@ -3710,7 +3725,12 @@ Hak Istimewa merequest lagu prioritas."
                                       ✏️
                                     </button>
                                     <button 
-                                      onClick={() => handleDeleteStructureItem(member.id)} 
+                                      type="button"
+                                      onClick={() => setPendingDelete({
+                                        category: "Anggota Struktur",
+                                        label: member.name,
+                                        onConfirm: () => handleDeleteStructureItem(member.id)
+                                      })} 
                                       className="text-red-400 hover:text-red-350 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors flex items-center justify-center min-w-[28px] min-h-[28px]"
                                       title="Hapus Pengurus"
                                     >
@@ -4034,7 +4054,12 @@ Hak Istimewa merequest lagu prioritas."
                                       ✏️
                                     </button>
                                     <button 
-                                      onClick={() => handleDeleteLegendaryItem(member.id)} 
+                                      type="button"
+                                      onClick={() => setPendingDelete({
+                                        category: "Legenda Agung",
+                                        label: member.name,
+                                        onConfirm: () => handleDeleteLegendaryItem(member.id)
+                                      })} 
                                       className="text-red-400 hover:text-red-350 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors flex items-center justify-center min-w-[28px] min-h-[28px]"
                                       title="Hapus Legenda"
                                     >
@@ -4165,41 +4190,26 @@ Hak Istimewa merequest lagu prioritas."
                                     {d.message && <p className="text-[9px] text-slate-450 italic truncate mt-0.5">"{d.message}"</p>}
                                   </div>
                                   <div className="flex items-center gap-1 flex-shrink-0">
-                                    {deletingDonatorId === d.id ? (
-                                      <div className="flex items-center gap-1 bg-red-950/40 p-1 rounded-lg border border-red-900/40">
-                                        <button
-                                          type="button"
-                                          onClick={() => setDeletingDonatorId(null)}
-                                          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-[9px] rounded-md cursor-pointer font-bold uppercase transition-colors"
-                                        >
-                                          Batal
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDeleteDonatorConfirm(d.id)}
-                                          className="px-2 py-1 bg-red-700 hover:bg-red-650 text-black font-mono text-[9px] rounded-md cursor-pointer font-bold uppercase transition-colors"
-                                        >
-                                          Hapus
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <>
-                                        <button 
-                                          onClick={() => handleEditDonator(d)} 
-                                          className="text-amber-400 hover:text-amber-305 p-1.5 hover:bg-amber-500/10 rounded-md cursor-pointer transition-colors"
-                                          title="Edit Donatur"
-                                        >
-                                          ✏️
-                                        </button>
-                                        <button 
-                                          onClick={() => setDeletingDonatorId(d.id)} 
-                                          className="text-red-400 hover:text-red-355 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors"
-                                          title="Hapus Donatur"
-                                        >
-                                          🗑️
-                                        </button>
-                                      </>
-                                    )}
+                                    <button 
+                                      type="button"
+                                      onClick={() => handleEditDonator(d)} 
+                                      className="text-amber-400 hover:text-amber-305 p-1.5 hover:bg-amber-500/10 rounded-md cursor-pointer transition-colors"
+                                      title="Edit Donatur"
+                                    >
+                                      ✏️
+                                    </button>
+                                    <button 
+                                      type="button"
+                                      onClick={() => setPendingDelete({
+                                        category: "Data Donatur",
+                                        label: d.name,
+                                        onConfirm: () => handleDeleteDonatorConfirm(d.id)
+                                      })} 
+                                      className="text-red-400 hover:text-red-355 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors"
+                                      title="Hapus Donatur"
+                                    >
+                                      🗑️
+                                    </button>
                                   </div>
                                 </div>
                               ))}
@@ -4312,41 +4322,26 @@ Hak Istimewa merequest lagu prioritas."
                                       <p className="text-[11px] text-slate-400 leading-relaxed mt-1 font-sans">{p.content}</p>
                                     </div>
                                     <div className="flex items-center gap-1 flex-shrink-0">
-                                      {deletingPolicyId === p.id ? (
-                                        <div className="flex items-center gap-1 bg-red-955/40 p-1 rounded-lg border border-red-900/40">
-                                          <button
-                                            type="button"
-                                            onClick={() => setDeletingPolicyId(null)}
-                                            className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-[9px] rounded-md cursor-pointer font-bold uppercase transition-colors"
-                                          >
-                                            Batal
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDeletePolicyConfirm(p.id)}
-                                            className="px-2 py-1 bg-red-700 hover:bg-red-650 text-black font-mono text-[9px] rounded-md cursor-pointer font-bold uppercase transition-colors"
-                                          >
-                                            Hapus
-                                          </button>
-                                        </div>
-                                      ) : (
-                                        <>
-                                          <button 
-                                            onClick={() => handleEditPolicy(p)} 
-                                            className="text-amber-400 hover:text-amber-305 p-1.5 hover:bg-amber-500/10 rounded-md cursor-pointer transition-colors"
-                                            title="Edit Aturan"
-                                          >
-                                            ✏️
-                                          </button>
-                                          <button 
-                                            onClick={() => setDeletingPolicyId(p.id)} 
-                                            className="text-red-400 hover:text-red-350 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors"
-                                            title="Hapus Aturan"
-                                          >
-                                            🗑️
-                                          </button>
-                                        </>
-                                      )}
+                                      <button 
+                                        type="button"
+                                        onClick={() => handleEditPolicy(p)} 
+                                        className="text-amber-400 hover:text-amber-305 p-1.5 hover:bg-amber-500/10 rounded-md cursor-pointer transition-colors"
+                                        title="Edit Aturan"
+                                      >
+                                        ✏️
+                                      </button>
+                                      <button 
+                                        type="button"
+                                        onClick={() => setPendingDelete({
+                                          category: "Aturan Sekte",
+                                          label: `${p.number} ${p.title}`,
+                                          onConfirm: () => handleDeletePolicyConfirm(p.id)
+                                        })} 
+                                        className="text-red-400 hover:text-red-350 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors"
+                                        title="Hapus Aturan"
+                                      >
+                                        🗑️
+                                      </button>
                                     </div>
                                   </div>
                                 </div>
@@ -4477,41 +4472,26 @@ Hak Istimewa merequest lagu prioritas."
                                         <p className="text-[11px] text-slate-400 leading-relaxed mt-1 font-sans">{l.desc}</p>
                                       </div>
                                       <div className="flex items-center gap-1 flex-shrink-0">
-                                        {deletingOfficialLinkId === l.id ? (
-                                          <div className="flex items-center gap-1 bg-red-955/40 p-1 rounded-lg border border-red-900/40">
-                                            <button
-                                              type="button"
-                                              onClick={() => setDeletingOfficialLinkId(null)}
-                                              className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-[9px] rounded-md cursor-pointer font-bold uppercase transition-colors"
-                                            >
-                                              Batal
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => handleDeleteOfficialLinkConfirm(l.id)}
-                                              className="px-2 py-1 bg-red-700 hover:bg-red-650 text-black font-mono text-[9px] rounded-md cursor-pointer font-bold uppercase transition-colors"
-                                            >
-                                              Hapus
-                                            </button>
-                                          </div>
-                                        ) : (
-                                          <>
-                                            <button 
-                                              onClick={() => handleEditOfficialLink(l)} 
-                                              className="text-amber-400 hover:text-amber-305 p-1.5 hover:bg-amber-500/10 rounded-md cursor-pointer transition-colors"
-                                              title="Edit Tautan"
-                                            >
-                                              ✏️
-                                            </button>
-                                            <button 
-                                              onClick={() => setDeletingOfficialLinkId(l.id)} 
-                                              className="text-red-400 hover:text-red-350 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors"
-                                              title="Hapus Tautan"
-                                            >
-                                              🗑️
-                                            </button>
-                                          </>
-                                        )}
+                                        <button 
+                                          type="button"
+                                          onClick={() => handleEditOfficialLink(l)} 
+                                          className="text-amber-400 hover:text-amber-305 p-1.5 hover:bg-amber-500/10 rounded-md cursor-pointer transition-colors"
+                                          title="Edit Tautan"
+                                        >
+                                          ✏️
+                                        </button>
+                                        <button 
+                                          type="button"
+                                          onClick={() => setPendingDelete({
+                                            category: "Tautan Resmi",
+                                            label: l.title,
+                                            onConfirm: () => handleDeleteOfficialLinkConfirm(l.id)
+                                          })} 
+                                          className="text-red-400 hover:text-red-350 p-1.5 hover:bg-rose-500/10 rounded-md cursor-pointer transition-colors"
+                                          title="Hapus Tautan"
+                                        >
+                                          🗑️
+                                        </button>
                                       </div>
                                     </div>
                                   </div>
@@ -4757,6 +4737,59 @@ Hak Istimewa merequest lagu prioritas."
             >
               Tutup Catatan
             </button>
+          </motion.div>
+        </div>
+      )}
+
+      {/* ── MODAL E: KONFIRMASI HAPUS DATA DATABASE ── */}
+      {pendingDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
+          <motion.div
+            initial={{ scale: 0.94, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="relative glass-panel rounded-3xl p-6 border border-red-500/35 w-full max-w-sm text-center shadow-xl"
+          >
+            <div className="w-12 h-12 rounded-xl bg-red-950/50 border border-red-700/40 flex justify-center items-center text-red-400 mx-auto mb-4">
+              <Trash2 className="w-5 h-5" />
+            </div>
+            <span className="text-[10px] font-mono text-red-400 tracking-[0.2em] font-bold block mb-1 uppercase">
+              KONFIRMASI PENGHAPUSAN DATABASE
+            </span>
+            <h3 className="text-lg font-bold text-white mb-2 font-mono">
+              Apakah Anda yakin?
+            </h3>
+            <p className="text-slate-300 text-xs leading-relaxed mb-5">
+              Anda akan menghapus {pendingDelete.category}:{" "}
+              <span className="font-bold text-rose-300">"{pendingDelete.label}"</span>{" "}
+              secara permanen dari database global. Tindakan ini tidak dapat dibatalkan.
+            </p>
+
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                disabled={isConfirmDeleting}
+                onClick={() => setPendingDelete(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 cursor-pointer text-xs font-mono text-slate-300 font-bold disabled:opacity-50"
+              >
+                BATAL
+              </button>
+              <button
+                type="button"
+                disabled={isConfirmDeleting}
+                onClick={async () => {
+                  setIsConfirmDeleting(true);
+                  try {
+                    await pendingDelete.onConfirm();
+                  } finally {
+                    setIsConfirmDeleting(false);
+                    setPendingDelete(null);
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 cursor-pointer text-xs font-mono text-black font-bold disabled:opacity-50"
+              >
+                {isConfirmDeleting ? "MENGHAPUS..." : "YA, HAPUS"}
+              </button>
+            </div>
           </motion.div>
         </div>
       )}
