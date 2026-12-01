@@ -20,6 +20,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token != null && 'email' in request.auth.token;
     }
 
+    function isBootstrappedOwner() {
+      return hasEmail() && request.auth.token.email_verified == true &&
+        request.auth.token.email == 'ysir0184@gmail.com';
+    }
+
     function isBootstrappedAdmin() {
       return hasEmail() && request.auth.token.email_verified == true && (
         request.auth.token.email == 'ysir0184@gmail.com' ||
@@ -27,6 +32,14 @@ service cloud.firestore {
         request.auth.token.email == 'fats@sso.com' ||
         request.auth.token.email == 'vollen@sso.com' ||
         request.auth.token.email == 'l@sso.com'
+      );
+    }
+
+    function isOwner() {
+      return isSignedIn() && (
+        isBootstrappedOwner() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner')
       );
     }
 
@@ -86,6 +99,7 @@ service cloud.firestore {
       return data.targetName is string && data.targetName.size() <= 200 &&
              data.goal is number &&
              data.collected is number &&
+             (!('adminPasscode' in data) || (data.adminPasscode is string && data.adminPasscode.size() <= 100)) &&
              (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 1000)) &&
              (!('benefits' in data) || (data.benefits is list && data.benefits.size() <= 50));
     }
@@ -143,24 +157,36 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
       allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && 
                     isValidUser(incoming()) && 
-                    (incoming().role == 'member' || (isBootstrappedAdmin() && incoming().role in ['admin', 'owner'])) &&
+                    (
+                      incoming().role == 'member' ||
+                      (isBootstrappedOwner() && incoming().role in ['admin', 'owner']) ||
+                      (isBootstrappedAdmin() && incoming().role == 'admin')
+                    ) &&
                     incoming().keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'role', 'tier']);
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
         (request.auth.uid == userId && incoming().uid == existing().uid && incoming().email == existing().email && (
           incoming().role == existing().role ||
-          (isBootstrappedAdmin() && incoming().role in ['admin', 'owner'])
+          (isBootstrappedOwner() && incoming().role == 'owner') ||
+          (isBootstrappedAdmin() && incoming().role == 'admin')
         )) ||
-        (isAdmin() && (
+        (isOwner() && (
           (getEmailLower(existing()) != 'ysir0184@gmail.com' && 
-            (!('role' in incoming()) || incoming().role in ['member', 'admin', 'owner']) &&
-            (!('tier' in incoming()) || (incoming().tier is string && incoming().tier.size() <= 100))
+            incoming().role in ['member', 'admin', 'owner'] &&
+            incoming().tier is string && incoming().tier.size() <= 100
           ) ||
           (getEmailLower(existing()) == 'ysir0184@gmail.com' && incoming().role == existing().role && 
-            (!('tier' in incoming()) || (incoming().tier is string && incoming().tier.size() <= 100))
+            incoming().tier is string && incoming().tier.size() <= 100
           )
-        ))
+        )) ||
+        (isAdmin() && getEmailLower(existing()) != 'ysir0184@gmail.com' &&
+          existing().role == 'member' && incoming().role == 'member' &&
+          incoming().tier is string && incoming().tier.size() <= 100
+        )
       );
-      allow delete: if isAdmin() && isValidId(userId) && getEmailLower(existing()) != 'ysir0184@gmail.com';
+      allow delete: if isValidId(userId) && getEmailLower(existing()) != 'ysir0184@gmail.com' && (
+        isOwner() ||
+        (isAdmin() && existing().role == 'member')
+      );
     }
 
     match /songs/{songId} {
@@ -189,7 +215,18 @@ service cloud.firestore {
 
     match /donations_config/{configId} {
       allow read: if true;
-      allow write: if isAdmin() && isValidId(configId) && isValidDonation(incoming());
+      allow create: if isValidId(configId) && isValidDonation(incoming()) && (
+        isOwner() ||
+        (isAdmin() && !('adminPasscode' in incoming()))
+      );
+      allow update: if isValidId(configId) && isValidDonation(incoming()) && (
+        isOwner() ||
+        (isAdmin() && (
+          !('adminPasscode' in incoming()) ||
+          ('adminPasscode' in existing() && incoming().adminPasscode == existing().adminPasscode)
+        ))
+      );
+      allow delete: if isOwner() && isValidId(configId);
     }
 
     match /structures/{memberId} {

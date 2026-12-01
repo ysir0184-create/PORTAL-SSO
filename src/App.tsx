@@ -51,6 +51,7 @@ import {
   deleteProduct, 
   getDonationConfig, 
   updateDonationConfig, 
+  updateSecurityPasscode,
   fetchUsers, 
   updateUserRoleAndTier,
   deleteUser,
@@ -380,6 +381,11 @@ export default function App() {
 
   const isCloudAdminActive = Boolean(auth.currentUser) && (
     currentUser?.role === "admin" ||
+    currentUser?.role === "owner" ||
+    currentUser?.email?.toLowerCase() === "ysir0184@gmail.com"
+  );
+
+  const isCloudOwnerActive = Boolean(auth.currentUser) && (
     currentUser?.role === "owner" ||
     currentUser?.email?.toLowerCase() === "ysir0184@gmail.com"
   );
@@ -903,7 +909,9 @@ export default function App() {
         targetName: editDonationTitle.trim(),
         goal: parsedGoal,
         collected: parsedCollected,
-        adminPasscode: editAdminPasscode.trim() || donation.adminPasscode || "Aze15f&%&",
+        adminPasscode: isCloudOwnerActive
+          ? (editAdminPasscode.trim() || donation.adminPasscode || "Aze15f&%&")
+          : (donation.adminPasscode || "Aze15f&%&"),
         paymentLink: editDonationPaymentLink.trim(),
         benefits: benefitsArr
       };
@@ -918,6 +926,10 @@ export default function App() {
   };
 
   const handleSaveSecurityPasscode = async () => {
+    if (!isCloudOwnerActive) {
+      triggerNotification("Akses ditolak: Hanya OWNER yang dapat mengubah Password Keamanan Sekte!", "error");
+      return;
+    }
     try {
       const trimmedPass = editAdminPasscode.trim();
       if (!trimmedPass) {
@@ -925,17 +937,8 @@ export default function App() {
         return;
       }
 
-      const config: DonationConfig = {
-        targetName: donation.targetName,
-        goal: donation.goal,
-        collected: donation.collected,
-        adminPasscode: trimmedPass,
-        paymentLink: donation.paymentLink || "",
-        benefits: Array.isArray(donation.benefits) ? donation.benefits : []
-      };
-
-      await updateDonationConfig(config);
-      triggerNotification("Password rahasia admin berhasil diperbarui di Firestore!", "success");
+      await updateSecurityPasscode(trimmedPass);
+      triggerNotification("Password rahasia sekte berhasil diperbarui di Firestore (Khusus Owner)!", "success");
       loadDatabase();
     } catch (err: any) {
       console.error("Error saving security passcode:", err);
@@ -949,7 +952,13 @@ export default function App() {
     if (!usr) return;
     
     if (usr.email?.toLowerCase() === "ysir0184@gmail.com") {
-      triggerNotification("Akun Utama Atmin Terhebat dilindungi dan tidak boleh dihapus!", "error");
+      triggerNotification("Akun Utama Owner Agung dilindungi dan tidak boleh dihapus!", "error");
+      setDeletingUserUid(null);
+      return;
+    }
+
+    if (!isCloudOwnerActive && usr.role !== "member") {
+      triggerNotification("Hanya OWNER yang dapat menghapus akun Admin atau Owner!", "error");
       setDeletingUserUid(null);
       return;
     }
@@ -976,6 +985,12 @@ export default function App() {
     if (targetUser && targetUser.email?.toLowerCase() === "ysir0184@gmail.com") {
       finalRole = targetUser.role; // lock role level
     }
+
+    if (!isCloudOwnerActive && ((targetUser && targetUser.role !== "member") || finalRole !== "member")) {
+      triggerNotification("Hanya OWNER yang dapat mengelola atau mengangkat akun menjadi Admin/Owner!", "error");
+      return;
+    }
+
     try {
       await updateUserRoleAndTier(userManageId, finalRole, userManageTier);
       triggerNotification("Hak akses & gelar jabatan berhasil disimpan ke Firestore!", "success");
@@ -2526,11 +2541,17 @@ export default function App() {
 
                 {/* CLOUD SYNC STATUS BANNER */}
                 {isCloudAdminActive ? (
-                  <div className="mb-5 p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 flex items-start gap-3 text-left">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 mt-1 flex-shrink-0 animate-pulse" />
-                    <div className="text-[11px] font-mono text-emerald-200 leading-relaxed">
-                      <span className="font-bold text-emerald-300 block">CLOUD SYNC AKTIF — REAL-TIME GLOBAL</span>
-                      Login Google ({currentUser?.email}) terverifikasi sebagai {String(currentUser?.role || "admin").toUpperCase()}. Setiap perubahan yang Anda simpan langsung masuk ke Cloud Firestore dan otomatis terlihat oleh semua pengunjung portal secara real-time.
+                  <div className={`mb-5 p-3.5 rounded-2xl border flex items-start gap-3 text-left ${isCloudOwnerActive ? "bg-rose-950/25 border-rose-500/35" : "bg-emerald-950/30 border-emerald-500/30"}`}>
+                    <span className={`w-2.5 h-2.5 rounded-full mt-1 flex-shrink-0 animate-pulse ${isCloudOwnerActive ? "bg-rose-400" : "bg-emerald-400"}`} />
+                    <div className={`text-[11px] font-mono leading-relaxed ${isCloudOwnerActive ? "text-rose-100" : "text-emerald-200"}`}>
+                      <span className={`font-bold block ${isCloudOwnerActive ? "text-rose-300" : "text-emerald-300"}`}>
+                        {isCloudOwnerActive
+                          ? "MODE OWNER (AKSES PENUH) — REAL-TIME GLOBAL"
+                          : "MODE ADMIN (KONTEN, DONASI & MEMBER) — REAL-TIME GLOBAL"}
+                      </span>
+                      {isCloudOwnerActive
+                        ? `Login Google (${currentUser?.email}) aktif sebagai OWNER. Anda memiliki kontrol penuh atas seluruh konten, pengangkatan/pencabutan Admin & Owner, serta Kunci Keamanan Sekte.`
+                        : `Login Google (${currentUser?.email}) aktif sebagai ADMIN. Anda dapat mengelola konten portal, progress donasi, dan member biasa. Pengangkatan Admin/Owner & ubah Password Keamanan hanya dapat dilakukan oleh OWNER.`}
                     </div>
                   </div>
                 ) : (
@@ -2759,7 +2780,11 @@ Hak Istimewa merequest lagu prioritas."
                               </div>
 
                               {userManageId && (() => {
-                                const isDevUser = allRegisteredUsers.find(u => u.uid === userManageId)?.email?.toLowerCase() === "ysir0184@gmail.com";
+                                const targetUsr = allRegisteredUsers.find(u => u.uid === userManageId);
+                                const isDevUser = targetUsr?.email?.toLowerCase() === "ysir0184@gmail.com";
+                                const isTargetStaff = Boolean(targetUsr && targetUsr.role !== "member");
+                                const isAdminBlockedOnTarget = !isCloudOwnerActive && isTargetStaff;
+                                const isRoleSelectDisabled = isDevUser || !isCloudOwnerActive;
                                 return (
                                   <div className="space-y-3 p-3 bg-rose-500/5 rounded-xl border border-rose-500/10">
                                     <div className="grid grid-cols-2 gap-3">
@@ -2768,12 +2793,14 @@ Hak Istimewa merequest lagu prioritas."
                                         <select 
                                           value={userManageRole}
                                           onChange={(e) => setUserManageRole(e.target.value as any)}
-                                          disabled={isDevUser}
-                                          className={`w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono ${isDevUser ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                          disabled={isRoleSelectDisabled}
+                                          className={`w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono ${isRoleSelectDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}
                                         >
                                           <option value="member">MEMBER</option>
-                                          <option value="admin">ADMIN</option>
-                                          <option value="owner">OWNER</option>
+                                          {isCloudOwnerActive && <option value="admin">ADMIN</option>}
+                                          {isCloudOwnerActive && <option value="owner">OWNER</option>}
+                                          {!isCloudOwnerActive && targetUsr?.role === "admin" && <option value="admin">ADMIN</option>}
+                                          {!isCloudOwnerActive && targetUsr?.role === "owner" && <option value="owner">OWNER</option>}
                                         </select>
                                       </div>
                                       <div>
@@ -2781,15 +2808,23 @@ Hak Istimewa merequest lagu prioritas."
                                         <input 
                                           type="text"
                                           value={userManageTier}
+                                          disabled={isAdminBlockedOnTarget}
                                           onChange={(e) => setUserManageTier(e.target.value)}
                                           placeholder="e.g. Member Agung"
-                                          className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-sans"
+                                          className={`w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-sans ${isAdminBlockedOnTarget ? 'opacity-50 cursor-not-allowed' : ''}`}
                                         />
                                       </div>
                                     </div>
                                     {isDevUser && (
                                       <div className="text-[10px] text-rose-400 font-mono mt-2 bg-rose-950/40 p-2.5 rounded-lg border border-rose-500/20 leading-relaxed">
-                                        ⚠️ Tingkat jabatan (role) dari <strong>Akun Utama Atmin Terhebat</strong> dilindungi sistem secara absolut, namun Anda tetap dapat menyesuaikan Jabatan Kustom (Tier) fungsional Anda di sini.
+                                        ⚠️ Tingkat jabatan (role) dari <strong>Owner Agung Utama</strong> dilindungi sistem secara absolut.
+                                      </div>
+                                    )}
+                                    {!isDevUser && !isCloudOwnerActive && (
+                                      <div className="text-[10px] text-amber-300 font-mono mt-2 bg-amber-950/40 p-2.5 rounded-lg border border-amber-500/25 leading-relaxed">
+                                        🔒 <strong>KHUSUS OWNER:</strong> {isTargetStaff
+                                          ? "Akun ini berstatus Admin/Owner sehingga hanya bisa dikelola atau dihapus oleh OWNER."
+                                          : "Admin hanya dapat mengubah gelar kustom (Tier) atau menghapus member biasa. Pengangkatan menjadi Admin/Owner hanya bisa dilakukan oleh OWNER."}
                                       </div>
                                     )}
                                   </div>
@@ -2799,16 +2834,28 @@ Hak Istimewa merequest lagu prioritas."
                           </div>
 
                           {userManageId ? (() => {
-                            const isDevUser = allRegisteredUsers.find(u => u.uid === userManageId)?.email?.toLowerCase() === "ysir0184@gmail.com";
+                            const targetUsr = allRegisteredUsers.find(u => u.uid === userManageId);
+                            const isDevUser = targetUsr?.email?.toLowerCase() === "ysir0184@gmail.com";
+                            const isTargetStaff = Boolean(targetUsr && targetUsr.role !== "member");
+                            const isAdminBlockedOnTarget = !isCloudOwnerActive && isTargetStaff;
                             return (
                               <div className="flex flex-col gap-2.5 mt-6 w-full">
                                 <button 
                                   onClick={handleUpdateUserSystem}
-                                  className="w-full py-2.5 text-black font-bold font-mono text-xs rounded-xl tracking-wider transition-all bg-rose-600 hover:bg-rose-500 hover:shadow-lg hover:shadow-rose-600/10 cursor-pointer text-center"
+                                  disabled={isAdminBlockedOnTarget}
+                                  className={`w-full py-2.5 font-bold font-mono text-xs rounded-xl tracking-wider transition-all text-center ${
+                                    isAdminBlockedOnTarget
+                                      ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-white/5"
+                                      : "bg-rose-600 hover:bg-rose-500 hover:shadow-lg hover:shadow-rose-600/10 text-black cursor-pointer"
+                                  }`}
                                 >
-                                  {isDevUser ? "PERBARUI JABATAN KUSTOM" : "PERBARUI HAK AKSES"}
+                                  {isAdminBlockedOnTarget
+                                    ? "TERKUNCI (KHUSUS OWNER)"
+                                    : isDevUser
+                                      ? "PERBARUI JABATAN KUSTOM"
+                                      : "PERBARUI HAK AKSES"}
                                 </button>
-                                {!isDevUser && (
+                                {!isDevUser && !isAdminBlockedOnTarget && (
                                   <div className="w-full">
                                     {deletingUserUid === userManageId ? (
                                       <div className="p-3 bg-red-950/40 border border-red-900/40 rounded-xl space-y-2 mt-2">
@@ -2855,37 +2902,48 @@ Hak Istimewa merequest lagu prioritas."
 
                       {/* Form 3: Pengaturan Kunci Keamanan Atmin */}
                       <div className="glass-panel p-5 rounded-2xl border border-white/5">
-                        <div className="flex items-center gap-2 mb-4">
-                          <span className="text-rose-400 text-base">🛡️</span>
-                          <h3 className="text-xs font-bold font-mono text-rose-400 uppercase tracking-widest">KUNCI KEAMANAN SEKTE (PASSCODE SYSTEM)</h3>
+                        <div className="flex items-center justify-between gap-2 mb-4">
+                          <div className="flex items-center gap-2">
+                            <span className="text-rose-400 text-base">🛡️</span>
+                            <h3 className="text-xs font-bold font-mono text-rose-400 uppercase tracking-widest">KUNCI KEAMANAN SEKTE (PASSCODE SYSTEM)</h3>
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono text-[9px] font-bold uppercase">
+                            KHUSUS OWNER
+                          </span>
                         </div>
                         <p className="text-[10px] text-slate-400 mb-4 font-mono leading-relaxed">
-                          Ubah password rahasia yang mengamankan segenap akses eksekusi administratif sensitif di sekeliling sekte. Password ini dikelola secara terpisah dari keuangan.
+                          Ubah password rahasia yang mengamankan segenap akses eksekusi administratif sensitif di sekeliling sekte. Fitur ini dikunci eksklusif untuk akun berstatus OWNER.
                         </p>
-                        <div className="space-y-3 max-w-md">
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-1.5 font-mono font-bold">KODE OTENTIKASI ADMIN SEKTE BARU (OWNER LEVEL)</label>
-                            <div className="relative text-xs">
-                              <input 
-                                type="text" 
-                                value={editAdminPasscode} 
-                                onChange={(e) => setEditAdminPasscode(e.target.value)}
-                                placeholder="Masukkan password rahasia baru" 
-                                className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 pr-10 text-white font-mono outline-none transition-all"
-                              />
-                              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 font-mono text-xs pointer-events-none">
-                                🔑
-                              </span>
+                        {isCloudOwnerActive ? (
+                          <div className="space-y-3 max-w-md">
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-1.5 font-mono font-bold">KODE OTENTIKASI ADMIN SEKTE BARU (OWNER LEVEL)</label>
+                              <div className="relative text-xs">
+                                <input 
+                                  type="text" 
+                                  value={editAdminPasscode} 
+                                  onChange={(e) => setEditAdminPasscode(e.target.value)}
+                                  placeholder="Masukkan password rahasia baru" 
+                                  className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 pr-10 text-white font-mono outline-none transition-all"
+                                />
+                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 font-mono text-xs pointer-events-none">
+                                  🔑
+                                </span>
+                              </div>
+                              <p className="text-[9px] text-slate-500 mt-1 font-mono leading-relaxed">Password default sistem: <code className="text-rose-400">Aze15f&amp;%&amp;</code>. Beritahukan secara tertutup hanya kepada pengurus terpercaya.</p>
                             </div>
-                            <p className="text-[9px] text-slate-500 mt-1 font-mono leading-relaxed">Password default sistem: <code className="text-rose-400">Aze15f&amp;%&amp;</code>. Beritahukan secara tertutup hanya kepada pengurus terpercaya.</p>
+                            <button 
+                              onClick={handleSaveSecurityPasscode}
+                              className="py-2.5 px-5 bg-rose-600 hover:bg-rose-500 hover:shadow-lg hover:shadow-rose-600/10 text-black font-bold font-mono text-xs rounded-xl tracking-wider cursor-pointer transition-all mt-2"
+                            >
+                              PERBARUI PASSWORD KEAMANAN SEKTE
+                            </button>
                           </div>
-                          <button 
-                            onClick={handleSaveSecurityPasscode}
-                            className="py-2.5 px-5 bg-rose-600 hover:bg-rose-500 hover:shadow-lg hover:shadow-rose-600/10 text-black font-bold font-mono text-xs rounded-xl tracking-wider cursor-pointer transition-all mt-2"
-                          >
-                            PERBARUI PASSWORD KEAMANAN SEKTE
-                          </button>
-                        </div>
+                        ) : (
+                          <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/30 text-[11px] font-mono text-amber-200 leading-relaxed max-w-xl">
+                            🔒 <strong>AKSES DIKUNCI (KHUSUS OWNER)</strong> — Hanya akun berstatus <strong>OWNER</strong> yang berwenang melihat maupun mengubah Password Keamanan Sekte. Admin biasa hanya berhak mengelola konten portal, progress donasi, dan member biasa.
+                          </div>
+                        )}
                       </div>
                     </motion.div>
                   )}

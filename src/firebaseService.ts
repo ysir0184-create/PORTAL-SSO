@@ -22,6 +22,7 @@ const PRODUCTS_COLL = "products";
 const CONFIG_COLL = "donations_config";
 const USERS_COLL = "users";
 const ADMIN_EMAILS = ["ysir0184@gmail.com", "admin@sso.com", "fats@sso.com", "vollen@sso.com", "l@sso.com"];
+const OWNER_EMAIL = "ysir0184@gmail.com";
 
 export enum OperationType {
   CREATE = 'create',
@@ -69,6 +70,36 @@ const handleFirebaseError = (method: string, err: any, opType: OperationType = O
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
 };
+
+// Check whether the currently authenticated Firebase user has owner privileges
+export async function canCurrentUserWriteOwner(): Promise<boolean> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) return false;
+  const email = (fbUser.email || "").toLowerCase();
+  if (fbUser.emailVerified && email === OWNER_EMAIL) {
+    return true;
+  }
+  try {
+    const userSnap = await getDoc(doc(db, USERS_COLL, fbUser.uid));
+    if (userSnap.exists()) {
+      return userSnap.data()?.role === "owner";
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+async function requireCloudOwnerWrite(): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    throw new Error("Harus login dengan akun Google OWNER untuk melakukan tindakan ini.");
+  }
+  const allowed = await canCurrentUserWriteOwner();
+  if (!allowed) {
+    throw new Error("Akses ditolak: hanya akun berstatus OWNER yang memiliki izin ini.");
+  }
+}
 
 // Check whether the currently authenticated Firebase user has admin privileges in Firestore rules
 async function canCurrentUserWriteAdmin(): Promise<boolean> {
@@ -131,7 +162,9 @@ function normalizeRole(val: unknown): "member" | "admin" | "owner" {
 function normalizeUser(raw: any, fallbackUid = ""): UserConfig {
   const email = toSafeString(raw?.email, "");
   let role = normalizeRole(raw?.role);
-  if (ADMIN_EMAILS.includes(email.toLowerCase()) && role === "member") {
+  if (email.toLowerCase() === OWNER_EMAIL) {
+    role = "owner";
+  } else if (ADMIN_EMAILS.includes(email.toLowerCase()) && role === "member") {
     role = "admin";
   }
   return {
@@ -140,7 +173,7 @@ function normalizeUser(raw: any, fallbackUid = ""): UserConfig {
     displayName: toSafeString(raw?.displayName, "Anonym"),
     photoURL: toSafeString(raw?.photoURL, ""),
     role,
-    tier: toSafeString(raw?.tier, role === "member" ? "Member Agung" : "Atmin Kehormatan"),
+    tier: toSafeString(raw?.tier, role === "owner" ? "Owner Agung" : role === "admin" ? "Atmin Kehormatan" : "Member Agung"),
     registeredAt: toSafeString(raw?.registeredAt, "")
   };
 }
@@ -181,7 +214,16 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
     if (snap.exists()) {
       const rawData = snap.data();
       const uData = normalizeUser(rawData, uid);
-      if (ADMIN_EMAILS.includes((uData.email || "").toLowerCase()) && rawData?.role !== "admin" && rawData?.role !== "owner") {
+      const emailLower = (uData.email || "").toLowerCase();
+      if (emailLower === OWNER_EMAIL && rawData?.role !== "owner") {
+        uData.role = "owner";
+        uData.tier = uData.tier || "Owner Agung";
+        try {
+          await setDoc(userRef, uData, { merge: true });
+        } catch (setErr) {
+          handleFirebaseError("getOrCreateUser", setErr, OperationType.WRITE, `${USERS_COLL}/${uid}`);
+        }
+      } else if (ADMIN_EMAILS.includes(emailLower) && rawData?.role !== "admin" && rawData?.role !== "owner") {
         uData.role = "admin";
         uData.tier = uData.tier || "Atmin Kehormatan";
         try {
@@ -201,7 +243,10 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
       let role: "member" | "admin" | "owner" = "member";
       let tier = "Member Agung";
       
-      if (ADMIN_EMAILS.includes(email.toLowerCase())) {
+      if (email.toLowerCase() === OWNER_EMAIL) {
+        role = "owner";
+        tier = "Owner Agung";
+      } else if (ADMIN_EMAILS.includes(email.toLowerCase())) {
         role = "admin";
         tier = "Atmin Kehormatan";
       }
@@ -229,13 +274,19 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
     handleFirebaseError("getOrCreateUser", err, OperationType.GET, `${USERS_COLL}/${uid}`);
     
     // Local storage fallback for auth
+    const fallbackRole: "member" | "admin" | "owner" =
+      (email || "").toLowerCase() === OWNER_EMAIL
+        ? "owner"
+        : ADMIN_EMAILS.includes((email || "").toLowerCase())
+          ? "admin"
+          : "member";
     const defaultUser: UserConfig = {
       uid,
       email: email || "",
       displayName: displayName || "Anonym",
       photoURL: photoURL || "",
-      role: ADMIN_EMAILS.includes((email || "").toLowerCase()) ? "admin" : "member",
-      tier: ADMIN_EMAILS.includes((email || "").toLowerCase()) ? "Atmin Kehormatan" : "Member Agung",
+      role: fallbackRole,
+      tier: fallbackRole === "owner" ? "Owner Agung" : fallbackRole === "admin" ? "Atmin Kehormatan" : "Member Agung",
       registeredAt: new Date().toISOString()
     };
     
@@ -272,9 +323,16 @@ export async function fetchUsers(): Promise<UserConfig[]> {
 
 export async function updateUserRoleAndTier(uid: string, role: "member" | "admin" | "owner", tier: string): Promise<boolean> {
   await requireCloudAdminWrite();
+  const isOwnerCaller = await canCurrentUserWriteOwner();
 
   try {
     const userRef = doc(db, USERS_COLL, uid);
+    const targetSnap = await getDoc(userRef);
+    const targetRole = targetSnap.exists() ? normalizeRole(targetSnap.data()?.role) : "member";
+    if (!isOwnerCaller && (targetRole !== "member" || role !== "member")) {
+      throw new Error("Hanya OWNER yang dapat mengangkat atau mengubah pangkat Admin/Owner.");
+    }
+
     await updateDoc(userRef, { role, tier });
     const users = getLocalCache<UserConfig[]>("sso_users", []);
     const idx = users.findIndex(u => u.uid === uid);
@@ -292,9 +350,16 @@ export async function updateUserRoleAndTier(uid: string, role: "member" | "admin
 
 export async function deleteUser(uid: string): Promise<boolean> {
   await requireCloudAdminWrite();
+  const isOwnerCaller = await canCurrentUserWriteOwner();
 
   try {
     const userRef = doc(db, USERS_COLL, uid);
+    const targetSnap = await getDoc(userRef);
+    const targetRole = targetSnap.exists() ? normalizeRole(targetSnap.data()?.role) : "member";
+    if (!isOwnerCaller && targetRole !== "member") {
+      throw new Error("Hanya OWNER yang dapat menghapus akun Admin atau Owner.");
+    }
+
     await deleteDoc(userRef);
     const users = getLocalCache<UserConfig[]>("sso_users", []);
     setLocalCache("sso_users", users.filter(u => u.uid !== uid));
@@ -755,15 +820,56 @@ export async function getDonationConfig(): Promise<DonationConfig> {
 
 export async function updateDonationConfig(config: DonationConfig): Promise<boolean> {
   await requireCloudAdminWrite();
+  const isOwnerCaller = await canCurrentUserWriteOwner();
 
   const docRef = doc(db, CONFIG_COLL, "global_config");
   try {
-    await setDoc(docRef, config);
-    setLocalCache("sso_donation_config", config);
+    const existingSnap = await getDoc(docRef);
+    const hasExistingPasscode = existingSnap.exists() && typeof existingSnap.data()?.adminPasscode === "string";
+    const existingPasscode = hasExistingPasscode ? existingSnap.data()!.adminPasscode : "";
+
+    let payloadToWrite: Record<string, any>;
+    let cachedConfig: DonationConfig;
+
+    if (isOwnerCaller) {
+      payloadToWrite = { ...config };
+      cachedConfig = config;
+    } else {
+      const { adminPasscode: _ignored, ...restConfig } = config;
+      payloadToWrite = hasExistingPasscode
+        ? { ...restConfig, adminPasscode: existingPasscode }
+        : { ...restConfig };
+      cachedConfig = {
+        ...config,
+        adminPasscode: existingPasscode || initialDonation.adminPasscode || "Aze15f&%&"
+      };
+    }
+
+    await setDoc(docRef, payloadToWrite);
+    setLocalCache("sso_donation_config", cachedConfig);
     return true;
   } catch (err: any) {
     handleFirebaseError("updateDonationConfig", err, OperationType.WRITE, `${CONFIG_COLL}/global_config`);
     throw new Error(err?.message || "Gagal menyimpan konfigurasi donasi ke Firestore.");
+  }
+}
+
+export async function updateSecurityPasscode(newPasscode: string): Promise<boolean> {
+  await requireCloudOwnerWrite();
+
+  const docRef = doc(db, CONFIG_COLL, "global_config");
+  try {
+    const current = await getDonationConfig();
+    const updated: DonationConfig = {
+      ...current,
+      adminPasscode: newPasscode
+    };
+    await setDoc(docRef, updated);
+    setLocalCache("sso_donation_config", updated);
+    return true;
+  } catch (err: any) {
+    handleFirebaseError("updateSecurityPasscode", err, OperationType.WRITE, `${CONFIG_COLL}/global_config`);
+    throw new Error(err?.message || "Gagal memperbarui password keamanan (Owner Only).");
   }
 }
 
