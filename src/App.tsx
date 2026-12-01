@@ -166,7 +166,7 @@ const COLOR_PRESETS_LEGENDARY = [
 
 export default function App() {
   // --- Navigation & Core States ---
-  const [screen, setScreen] = useState<"welcome" | "hub" | "member" | "tautan" | "donatur" | "acara" | "musik" | "admin_panel" | "toko">("welcome");
+  const [screen, setScreen] = useState<"welcome" | "hub" | "member" | "tautan" | "donatur" | "acara" | "musik" | "admin_panel" | "toko" | "rickroll">("welcome");
   const [currentUser, setCurrentUser] = useState<UserConfig | null>(null);
   const [allRegisteredUsers, setAllRegisteredUsers] = useState<UserConfig[]>([]);
   const [authLoading, setAuthLoading] = useState(true);
@@ -185,6 +185,8 @@ export default function App() {
   const [passcodeInput, setPasscodeInput] = useState("");
   const [passcodeError, setPasscodeError] = useState(false);
   const [passcodeCallback, setPasscodeCallback] = useState<() => void>(() => {});
+  const [passcodeVerified, setPasscodeVerified] = useState(false);
+  const [wrongPasscodeCount, setWrongPasscodeCount] = useState(0);
 
   // --- Real-Time Sync DB States ---
   const [songs, setSongs] = useState<Song[]>([]);
@@ -392,6 +394,25 @@ export default function App() {
     currentUser?.role === "owner" ||
     currentUser?.email?.toLowerCase() === "ysir0184@gmail.com"
   );
+
+  const isAdminEntryAuthorized = isCloudAdminActive || passcodeVerified;
+
+  // --- Intruder Guard: direct URL (/admin, #admin, ?admin) or forced admin_panel without auth/passcode ---
+  useEffect(() => {
+    if (authLoading) return;
+    const pathAndHash = `${window.location.pathname} ${window.location.hash} ${window.location.search}`;
+    const looksLikeAdminUrl = /\b(admin|atmin|admin_panel|kontrol-database)\b/i.test(pathAndHash);
+    if ((looksLikeAdminUrl || screen === "admin_panel") && !isAdminEntryAuthorized) {
+      setScreen("rickroll");
+      if (looksLikeAdminUrl && window.history?.replaceState) {
+        try {
+          window.history.replaceState(null, "", "/");
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [authLoading, screen, isAdminEntryAuthorized]);
 
   // --- Load DB from Firestore ---
   const loadDatabase = async () => {
@@ -635,6 +656,11 @@ export default function App() {
       await signOut(auth);
       localStorage.removeItem("sso_guest_user");
       setCurrentUser(null);
+      setPasscodeVerified(false);
+      setWrongPasscodeCount(0);
+      if (screen === "admin_panel") {
+        setScreen("welcome");
+      }
       triggerNotification("Anda telah keluar sesi.", "info");
     } catch (err) {
       console.error(err);
@@ -643,8 +669,8 @@ export default function App() {
 
   // --- Passcode Protection System ---
   const promptPasscode = (callback: () => void) => {
-    // If the active user has a registered "admin" or "owner" role, skip check completely
-    if (currentUser?.role === "admin" || currentUser?.role === "owner" || currentUser?.email === "ysir0184@gmail.com") {
+    // If the active user has a registered "admin" or "owner" role or verified passcode, allow directly
+    if (isCloudAdminActive || passcodeVerified) {
       callback();
       return;
     }
@@ -655,15 +681,36 @@ export default function App() {
   };
 
   const handleSubmitPasscode = () => {
+    const trimmed = passcodeInput.trim();
+    if (!trimmed) {
+      // Attempting to bypass without entering any code -> direct Rickroll!
+      setShowPasscodeModal(false);
+      setPasscodeError(false);
+      setWrongPasscodeCount(0);
+      setScreen("rickroll");
+      return;
+    }
+
     const activePass = donation.adminPasscode || "Aze15f&%&";
     if (passcodeInput === activePass || passcodeInput === "Aze15f&%&" || passcodeInput === "adminadmin") {
+      setPasscodeVerified(true);
+      setWrongPasscodeCount(0);
       setShowPasscodeModal(false);
       setPasscodeError(false);
       passcodeCallback();
       triggerNotification("Kode Otentikasi Terverifikasi!", "success");
     } else {
-      setPasscodeError(true);
+      const nextCount = wrongPasscodeCount + 1;
+      setWrongPasscodeCount(nextCount);
       setPasscodeInput("");
+      if (nextCount >= 2) {
+        setShowPasscodeModal(false);
+        setPasscodeError(false);
+        setWrongPasscodeCount(0);
+        setScreen("rickroll");
+      } else {
+        setPasscodeError(true);
+      }
     }
   };
 
@@ -2505,7 +2552,7 @@ export default function App() {
           )}
 
           {/* SCREEN 8: CONTROL PANEL / MODAL ADMIN */}
-          {screen === "admin_panel" && (
+          {screen === "admin_panel" && isAdminEntryAuthorized && (
             <motion.div 
               key="admin_panel"
               initial={{ opacity: 0, scale: 0.98 }}
@@ -4515,6 +4562,66 @@ Hak Istimewa merequest lagu prioritas."
             </motion.div>
           )}
 
+          {/* SCREEN 9: INTRUDER RICKROLL SECURITY TRAP */}
+          {screen === "rickroll" && (
+            <motion.div
+              key="rickroll"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="w-full max-w-2xl"
+            >
+              <div className="glass-panel p-6 sm:p-8 rounded-[2rem] border border-rose-500/35 text-center shadow-2xl space-y-5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-950/60 border border-rose-500/30 text-rose-300 font-mono text-[10px] font-bold tracking-widest uppercase">
+                  <Lock className="w-3.5 h-3.5" /> PROTOKOL KEAMANAN ATMIN
+                </div>
+
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold font-mono text-white mb-2">
+                    Eits, Mau Ngapain Tanpa Izin? 🕺
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-lg mx-auto">
+                    Ketahuan mencoba masuk halaman atmin tanpa memasukkan kode otentikasi &amp; tanpa login email Admin/Owner. Nikmati lagu penyambutan resmi sekte terlebih dahulu!
+                  </p>
+                </div>
+
+                <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-rose-500/30 bg-black shadow-lg">
+                  <iframe
+                    className="absolute inset-0 w-full h-full"
+                    src="https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0&playsinline=1"
+                    title="Protokol Keamanan Sekte"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setScreen(currentUser ? "hub" : "welcome")}
+                    className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-mono text-xs font-bold cursor-pointer transition-all"
+                  >
+                    ← Kembali ke {currentUser ? "Hub Utama" : "Layar Login"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreen("welcome")}
+                    className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-black font-mono text-xs font-bold cursor-pointer transition-all"
+                  >
+                    Login Email Admin
+                  </button>
+                  <a
+                    href="https://youtu.be/dQw4w9WgXcQ?si=eN3SpcDjAGDE9B9g"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 font-mono text-xs transition-all"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" /> Buka YouTube
+                  </a>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
       </div>
 
       {/* ── MODAL A: PASSWORD SECURITY POP-UP ── */}
@@ -4553,22 +4660,36 @@ Hak Istimewa merequest lagu prioritas."
 
             {passcodeError && (
               <div className="flex items-center justify-center gap-1.5 p-2 bg-rose-950/50 border border-rose-800/30 text-rose-400 rounded-lg text-xs font-mono mb-4 animate-shake">
-                <AlertCircle className="w-3.5 h-3.5" /> Kode verifikasi ditolak!
+                <AlertCircle className="w-3.5 h-3.5" /> Kode salah! Percobaan paksa lagi akan dialihkan.
               </div>
             )}
 
-            <div className="flex gap-2">
-              <button 
-                onClick={() => setShowPasscodeModal(false)}
-                className="flex-1 py-2 rounded-xl border border-slate-800 hover:bg-slate-900 cursor-pointer text-xs font-mono text-slate-400"
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                <button 
+                  onClick={() => setShowPasscodeModal(false)}
+                  className="flex-1 py-2 rounded-xl border border-slate-800 hover:bg-slate-900 cursor-pointer text-xs font-mono text-slate-400"
+                >
+                  BATAL
+                </button>
+                <button 
+                  onClick={handleSubmitPasscode}
+                  className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 cursor-pointer text-xs font-mono text-black font-bold"
+                >
+                  VERIFIKASI
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPasscodeModal(false);
+                  setPasscodeError(false);
+                  setWrongPasscodeCount(0);
+                  setScreen("rickroll");
+                }}
+                className="w-full py-1.5 rounded-xl text-[10px] font-mono text-slate-500 hover:text-rose-300 transition-colors cursor-pointer"
               >
-                BATAL
-              </button>
-              <button 
-                onClick={handleSubmitPasscode}
-                className="flex-1 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 cursor-pointer text-xs font-mono text-black font-bold"
-              >
-                VERIFIKASI
+                Paksa buka halaman atmin tanpa kode →
               </button>
             </div>
           </motion.div>

@@ -9,6 +9,7 @@ import {
   query, 
   orderBy, 
   getDoc,
+  getDocFromServer,
   onSnapshot
 } from "firebase/firestore";
 import { auth, db } from "./firebase";
@@ -21,8 +22,8 @@ const EVENTS_COLL = "events";
 const PRODUCTS_COLL = "products";
 const CONFIG_COLL = "donations_config";
 const USERS_COLL = "users";
-const ADMIN_EMAILS = ["ysir0184@gmail.com", "admin@sso.com", "fats@sso.com", "vollen@sso.com", "l@sso.com"];
 const OWNER_EMAIL = "ysir0184@gmail.com";
+const ADMIN_EMAILS = [OWNER_EMAIL];
 
 export enum OperationType {
   CREATE = 'create',
@@ -71,23 +72,56 @@ const handleFirebaseError = (method: string, err: any, opType: OperationType = O
   console.error('Firestore Error: ', JSON.stringify(errInfo));
 };
 
-// Check whether the currently authenticated Firebase user has owner privileges
-export async function canCurrentUserWriteOwner(): Promise<boolean> {
+// Strict server-verified check for Firebase Auth Admin / Owner status (cannot be spoofed via localStorage/F12)
+export async function verifyAuthenticatedAdminSession(): Promise<{
+  uid: string | null;
+  isAdmin: boolean;
+  isOwner: boolean;
+  role: "member" | "admin" | "owner";
+}> {
   const fbUser = auth.currentUser;
-  if (!fbUser) return false;
+  if (!fbUser) {
+    return { uid: null, isAdmin: false, isOwner: false, role: "member" };
+  }
   const email = (fbUser.email || "").toLowerCase();
   if (fbUser.emailVerified && email === OWNER_EMAIL) {
-    return true;
+    return { uid: fbUser.uid, isAdmin: true, isOwner: true, role: "owner" };
   }
   try {
-    const userSnap = await getDoc(doc(db, USERS_COLL, fbUser.uid));
+    const userSnap = await getDocFromServer(doc(db, USERS_COLL, fbUser.uid));
     if (userSnap.exists()) {
-      return userSnap.data()?.role === "owner";
+      const role = normalizeRole(userSnap.data()?.role);
+      return {
+        uid: fbUser.uid,
+        isAdmin: role === "admin" || role === "owner",
+        isOwner: role === "owner",
+        role
+      };
     }
   } catch {
-    return false;
+    // Fallback to getDoc only if temporarily offline; Firestore security rules still enforce server-side
+    try {
+      const cachedSnap = await getDoc(doc(db, USERS_COLL, fbUser.uid));
+      if (cachedSnap.exists()) {
+        const role = normalizeRole(cachedSnap.data()?.role);
+        return {
+          uid: fbUser.uid,
+          isAdmin: role === "admin" || role === "owner",
+          isOwner: role === "owner",
+          role
+        };
+      }
+    } catch {
+      return { uid: fbUser.uid, isAdmin: false, isOwner: false, role: "member" };
+    }
   }
-  return false;
+  return { uid: fbUser.uid, isAdmin: false, isOwner: false, role: "member" };
+}
+
+// Check whether the currently authenticated Firebase user has owner privileges
+export async function canCurrentUserWriteOwner(): Promise<boolean> {
+  const session = await verifyAuthenticatedAdminSession();
+  return session.isOwner;
 }
 
 async function requireCloudOwnerWrite(): Promise<void> {
@@ -103,22 +137,8 @@ async function requireCloudOwnerWrite(): Promise<void> {
 
 // Check whether the currently authenticated Firebase user has admin privileges in Firestore rules
 async function canCurrentUserWriteAdmin(): Promise<boolean> {
-  const fbUser = auth.currentUser;
-  if (!fbUser) return false;
-  const email = (fbUser.email || "").toLowerCase();
-  if (fbUser.emailVerified && ADMIN_EMAILS.includes(email)) {
-    return true;
-  }
-  try {
-    const userSnap = await getDoc(doc(db, USERS_COLL, fbUser.uid));
-    if (userSnap.exists()) {
-      const role = userSnap.data()?.role;
-      return role === "admin" || role === "owner";
-    }
-  } catch {
-    return false;
-  }
-  return false;
+  const session = await verifyAuthenticatedAdminSession();
+  return session.isAdmin;
 }
 
 async function requireCloudAdminWrite(): Promise<void> {
@@ -797,7 +817,6 @@ export async function getDonationConfig(): Promise<DonationConfig> {
         targetName: toSafeString(raw?.targetName, initialDonation.targetName),
         goal: toSafeNumber(raw?.goal, initialDonation.goal),
         collected: toSafeNumber(raw?.collected, initialDonation.collected),
-        adminPasscode: toSafeString(raw?.adminPasscode, initialDonation.adminPasscode || "Aze15f&%&"),
         paymentLink: toSafeString(raw?.paymentLink, initialDonation.paymentLink || ""),
         benefits: Array.isArray(raw?.benefits)
           ? raw.benefits.map((b: unknown) => toSafeString(b, "")).filter(Boolean)
@@ -806,7 +825,7 @@ export async function getDonationConfig(): Promise<DonationConfig> {
       setLocalCache("sso_donation_config", data);
       return data;
     } else {
-      if (await canCurrentUserWriteAdmin()) {
+      if (await canCurrentUserWriteOwner()) {
         await setDoc(docRef, initialDonation);
         setLocalCache("sso_donation_config", initialDonation);
       }
@@ -825,23 +844,34 @@ export async function updateDonationConfig(config: DonationConfig): Promise<bool
   const docRef = doc(db, CONFIG_COLL, "global_config");
   try {
     const existingSnap = await getDoc(docRef);
-    const hasExistingPasscode = existingSnap.exists() && typeof existingSnap.data()?.adminPasscode === "string";
-    const existingPasscode = hasExistingPasscode ? existingSnap.data()!.adminPasscode : "";
+    const hasExistingPaymentLink = existingSnap.exists() && typeof existingSnap.data()?.paymentLink === "string";
+    const existingPaymentLink = hasExistingPaymentLink ? existingSnap.data()!.paymentLink : "";
 
     let payloadToWrite: Record<string, any>;
     let cachedConfig: DonationConfig;
 
     if (isOwnerCaller) {
-      payloadToWrite = { ...config };
-      cachedConfig = config;
+      payloadToWrite = {
+        targetName: config.targetName,
+        goal: config.goal,
+        collected: config.collected,
+        paymentLink: config.paymentLink || "",
+        benefits: Array.isArray(config.benefits) ? config.benefits : []
+      };
+      cachedConfig = payloadToWrite as DonationConfig;
     } else {
-      const { adminPasscode: _ignored, ...restConfig } = config;
-      payloadToWrite = hasExistingPasscode
-        ? { ...restConfig, adminPasscode: existingPasscode }
-        : { ...restConfig };
+      const baseConfig = {
+        targetName: config.targetName,
+        goal: config.goal,
+        collected: config.collected,
+        benefits: Array.isArray(config.benefits) ? config.benefits : []
+      };
+      payloadToWrite = hasExistingPaymentLink
+        ? { ...baseConfig, paymentLink: existingPaymentLink }
+        : { ...baseConfig };
       cachedConfig = {
-        ...config,
-        adminPasscode: existingPasscode || initialDonation.adminPasscode || "Aze15f&%&"
+        ...baseConfig,
+        paymentLink: existingPaymentLink || initialDonation.paymentLink || ""
       };
     }
 
@@ -851,25 +881,6 @@ export async function updateDonationConfig(config: DonationConfig): Promise<bool
   } catch (err: any) {
     handleFirebaseError("updateDonationConfig", err, OperationType.WRITE, `${CONFIG_COLL}/global_config`);
     throw new Error(err?.message || "Gagal menyimpan konfigurasi donasi ke Firestore.");
-  }
-}
-
-export async function updateSecurityPasscode(newPasscode: string): Promise<boolean> {
-  await requireCloudOwnerWrite();
-
-  const docRef = doc(db, CONFIG_COLL, "global_config");
-  try {
-    const current = await getDonationConfig();
-    const updated: DonationConfig = {
-      ...current,
-      adminPasscode: newPasscode
-    };
-    await setDoc(docRef, updated);
-    setLocalCache("sso_donation_config", updated);
-    return true;
-  } catch (err: any) {
-    handleFirebaseError("updateSecurityPasscode", err, OperationType.WRITE, `${CONFIG_COLL}/global_config`);
-    throw new Error(err?.message || "Gagal memperbarui password keamanan (Owner Only).");
   }
 }
 
@@ -1794,7 +1805,6 @@ export function subscribeToPortalDatabase(callbacks: PortalRealtimeCallbacks): (
           targetName: toSafeString(raw?.targetName, initialDonation.targetName),
           goal: toSafeNumber(raw?.goal, initialDonation.goal),
           collected: toSafeNumber(raw?.collected, initialDonation.collected),
-          adminPasscode: toSafeString(raw?.adminPasscode, initialDonation.adminPasscode || "Aze15f&%&"),
           paymentLink: toSafeString(raw?.paymentLink, initialDonation.paymentLink || ""),
           benefits: Array.isArray(raw?.benefits)
             ? raw.benefits.map((b: unknown) => toSafeString(b, "")).filter(Boolean)

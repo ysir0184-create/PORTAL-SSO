@@ -30,7 +30,6 @@ export interface DonationConfig {
   targetName: string;
   goal: number;
   collected: number;
-  adminPasscode?: string;
   paymentLink?: string;
   benefits?: string[]; // list of string benefits
 }

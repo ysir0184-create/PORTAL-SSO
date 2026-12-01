@@ -211,17 +211,17 @@ export const originalAgungMembers = [
 ];
 
 export const APP_VERSION = "v1.0.4";
-export const APP_UPDATED_AT = "1 Des 2026 · 04:16 WIB";
+export const APP_UPDATED_AT = "1 Des 2026 · 07:05 WIB";
 
 export const changelogs = [
   {
-    version: "v1.0.4 — Hierarki Owner vs Admin, Konfirmasi Hapus & Fix Login removeChild",
-    updatedAt: "1 Des 2026 · 04:16 WIB",
+    version: "v1.0.4 — Hierarki Owner vs Admin, Konfirmasi Hapus & Proteksi Halaman Atmin",
+    updatedAt: "1 Des 2026 · 07:05 WIB",
     items: [
+      "Proteksi Halaman Atmin (Rickroll Trap): Pengunjung yang memaksa membuka halaman atmin tanpa kode otentikasi atau login email Admin/Owner akan langsung diputarkan video kejutan langsung di dalam web.",
       "Konfirmasi Hapus Database: Semua tombol hapus di panel database (Musik, Acara, Toko, Struktur, Legenda, Donatur, Kebijakan, Tautan, dan Member) kini menampilkan dialog 'Apakah Anda yakin?' agar tidak terhapus karena salah pencet.",
       "Hierarki Hak Akses OWNER vs ADMIN: OWNER kini memegang wewenang eksklusif untuk mengangkat/menurunkan/menghapus Admin & Owner serta melihat/mengubah Password Keamanan Sekte. ADMIN fokus mengelola konten portal, progress donasi, dan member biasa.",
-      "Perbaikan Gangguan Tampilan & Login (removeChild): Menghapus AnimatePresence React 19, mengunci lang=\"id\" + notranslate, menambah pengaman DOM Node anti-Auto-Translate, serta memberi key unik pada status login agar tidak crash saat sinkronisasi.",
-      "Sinkronisasi Real-Time Global: Setiap perubahan oleh Admin/Owner di Panel Kontrol kini langsung tersinkronisasi via Firestore onSnapshot ke seluruh pengunjung secara langsung."
+      "Perbaikan Gangguan Tampilan & Login (removeChild) & Real-Time Cloud Sync: Menghapus AnimatePresence React 19, mengunci lang=\"id\" + notranslate, serta sinkronisasi Firestore onSnapshot langsung ke semua pengunjung."
     ],
     status: "new"
   },

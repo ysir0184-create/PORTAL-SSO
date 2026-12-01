@@ -26,13 +26,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return hasEmail() && request.auth.token.email_verified == true && (
-        request.auth.token.email == 'ysir0184@gmail.com' ||
-        request.auth.token.email == 'admin@sso.com' ||
-        request.auth.token.email == 'fats@sso.com' ||
-        request.auth.token.email == 'vollen@sso.com' ||
-        request.auth.token.email == 'l@sso.com'
-      );
+      return isBootstrappedOwner();
     }
 
     function isOwner() {
@@ -99,7 +93,7 @@ service cloud.firestore {
       return data.targetName is string && data.targetName.size() <= 200 &&
              data.goal is number &&
              data.collected is number &&
-             (!('adminPasscode' in data) || (data.adminPasscode is string && data.adminPasscode.size() <= 100)) &&
+             !('adminPasscode' in data) &&
              (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 1000)) &&
              (!('benefits' in data) || (data.benefits is list && data.benefits.size() <= 50));
     }
@@ -159,15 +153,13 @@ service cloud.firestore {
                     isValidUser(incoming()) && 
                     (
                       incoming().role == 'member' ||
-                      (isBootstrappedOwner() && incoming().role in ['admin', 'owner']) ||
-                      (isBootstrappedAdmin() && incoming().role == 'admin')
+                      (isBootstrappedOwner() && incoming().role in ['admin', 'owner'])
                     ) &&
                     incoming().keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'role', 'tier']);
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
         (request.auth.uid == userId && incoming().uid == existing().uid && incoming().email == existing().email && (
           incoming().role == existing().role ||
-          (isBootstrappedOwner() && incoming().role == 'owner') ||
-          (isBootstrappedAdmin() && incoming().role == 'admin')
+          (isBootstrappedOwner() && incoming().role == 'owner')
         )) ||
         (isOwner() && (
           (getEmailLower(existing()) != 'ysir0184@gmail.com' && 
@@ -217,13 +209,13 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isValidId(configId) && isValidDonation(incoming()) && (
         isOwner() ||
-        (isAdmin() && !('adminPasscode' in incoming()))
+        (isAdmin() && !('paymentLink' in incoming()))
       );
       allow update: if isValidId(configId) && isValidDonation(incoming()) && (
         isOwner() ||
         (isAdmin() && (
-          !('adminPasscode' in incoming()) ||
-          ('adminPasscode' in existing() && incoming().adminPasscode == existing().adminPasscode)
+          !('paymentLink' in incoming()) ||
+          ('paymentLink' in existing() && incoming().paymentLink == existing().paymentLink)
         ))
       );
       allow delete: if isOwner() && isValidId(configId);
