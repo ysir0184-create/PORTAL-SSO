@@ -51,7 +51,6 @@ import {
   deleteProduct, 
   getDonationConfig, 
   updateDonationConfig, 
-  updateSecurityPasscode,
   fetchUsers, 
   updateUserRoleAndTier,
   deleteUser,
@@ -236,7 +235,6 @@ export default function App() {
   const [editDonationCollected, setEditDonationCollected] = useState("");
   const [editDonationPaymentLink, setEditDonationPaymentLink] = useState("");
   const [editDonationBenefitsText, setEditDonationBenefitsText] = useState("");
-  const [editAdminPasscode, setEditAdminPasscode] = useState("");
 
   // --- Official links form states ---
   const [officialLinks, setOfficialLinks] = useState<OfficialLink[]>([]);
@@ -464,7 +462,6 @@ export default function App() {
             "Mendapatkan pahala dan tabungan surga portal."
           ];
       setEditDonationBenefitsText(safeBenefits.join("\n"));
-      setEditAdminPasscode(dbDonation.adminPasscode || "Aze15f&%&");
 
       if (Boolean(auth.currentUser) && (currentUser?.role === "admin" || currentUser?.role === "owner" || currentUser?.email?.toLowerCase() === "ysir0184@gmail.com")) {
         const users = await fetchUsers();
@@ -691,8 +688,7 @@ export default function App() {
       return;
     }
 
-    const activePass = donation.adminPasscode || "Aze15f&%&";
-    if (passcodeInput === activePass || passcodeInput === "Aze15f&%&" || passcodeInput === "adminadmin") {
+    if (passcodeInput === "Aze15f&%&" || passcodeInput === "adminadmin") {
       setPasscodeVerified(true);
       setWrongPasscodeCount(0);
       setShowPasscodeModal(false);
@@ -959,10 +955,9 @@ export default function App() {
         targetName: editDonationTitle.trim(),
         goal: parsedGoal,
         collected: parsedCollected,
-        adminPasscode: isCloudOwnerActive
-          ? (editAdminPasscode.trim() || donation.adminPasscode || "Aze15f&%&")
-          : (donation.adminPasscode || "Aze15f&%&"),
-        paymentLink: editDonationPaymentLink.trim(),
+        paymentLink: isCloudOwnerActive
+          ? editDonationPaymentLink.trim()
+          : (donation.paymentLink || ""),
         benefits: benefitsArr
       };
 
@@ -972,27 +967,6 @@ export default function App() {
     } catch (err: any) {
       console.error("Error saving donation config:", err);
       triggerNotification(err?.message || "Gagal menyimpan perubahan finansial.", "error");
-    }
-  };
-
-  const handleSaveSecurityPasscode = async () => {
-    if (!isCloudOwnerActive) {
-      triggerNotification("Akses ditolak: Hanya OWNER yang dapat mengubah Password Keamanan Sekte!", "error");
-      return;
-    }
-    try {
-      const trimmedPass = editAdminPasscode.trim();
-      if (!trimmedPass) {
-        triggerNotification("Password rahasia tidak boleh kosong.", "error");
-        return;
-      }
-
-      await updateSecurityPasscode(trimmedPass);
-      triggerNotification("Password rahasia sekte berhasil diperbarui di Firestore (Khusus Owner)!", "success");
-      loadDatabase();
-    } catch (err: any) {
-      console.error("Error saving security passcode:", err);
-      triggerNotification(err?.message || "Gagal memperbarui password rahasia.", "error");
     }
   };
 
@@ -2757,14 +2731,25 @@ export default function App() {
                               </div>
 
                               <div>
-                                <label className="block text-[10px] text-slate-400 mb-1.5 font-mono">LINK DIRECT DONASI (GOPAY / DANA / QRIS / SAWERIA)</label>
+                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                  <label className="block text-[10px] text-slate-400 font-mono">LINK DIRECT DONASI (GOPAY / DANA / QRIS / SAWERIA)</label>
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono text-[8px] font-bold uppercase">
+                                    KHUSUS OWNER
+                                  </span>
+                                </div>
                                 <input 
                                   type="text" 
                                   value={editDonationPaymentLink} 
+                                  disabled={!isCloudOwnerActive}
                                   onChange={(e) => setEditDonationPaymentLink(e.target.value)}
                                   placeholder="e.g. https://link.dana.id/..." 
-                                  className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 text-white outline-none font-sans transition-all text-xs"
+                                  className={`w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 text-white outline-none font-sans transition-all text-xs ${!isCloudOwnerActive ? "opacity-50 cursor-not-allowed" : ""}`}
                                 />
+                                {!isCloudOwnerActive && (
+                                  <p className="text-[9px] text-amber-300 font-mono mt-1">
+                                    🔒 Link tujuan pembayaran donasi dikunci di server agar hanya dapat diubah oleh OWNER.
+                                  </p>
+                                )}
                               </div>
 
                               <div>
@@ -2947,48 +2932,37 @@ Hak Istimewa merequest lagu prioritas."
                         </div>
                       </div>
 
-                      {/* Form 3: Pengaturan Kunci Keamanan Atmin */}
+                      {/* Form 3: Audit Keamanan & Pengurus Terotorisasi (Owner Only) */}
                       <div className="glass-panel p-5 rounded-2xl border border-white/5">
-                        <div className="flex items-center justify-between gap-2 mb-4">
+                        <div className="flex items-center justify-between gap-2 mb-3">
                           <div className="flex items-center gap-2">
                             <span className="text-rose-400 text-base">🛡️</span>
-                            <h3 className="text-xs font-bold font-mono text-rose-400 uppercase tracking-widest">KUNCI KEAMANAN SEKTE (PASSCODE SYSTEM)</h3>
+                            <h3 className="text-xs font-bold font-mono text-rose-400 uppercase tracking-widest">AUDIT KEAMANAN &amp; DAFTAR STAF TEROTORISASI</h3>
                           </div>
                           <span className="px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono text-[9px] font-bold uppercase">
                             KHUSUS OWNER
                           </span>
                         </div>
                         <p className="text-[10px] text-slate-400 mb-4 font-mono leading-relaxed">
-                          Ubah password rahasia yang mengamankan segenap akses eksekusi administratif sensitif di sekeliling sekte. Fitur ini dikunci eksklusif untuk akun berstatus OWNER.
+                          Pengaturan sensitif (link pembayaran donasi, pengangkatan/pencabutan Admin &amp; Owner, serta daftar audit staf) dikunci eksklusif oleh aturan server Firestore hanya untuk akun berstatus OWNER.
                         </p>
                         {isCloudOwnerActive ? (
-                          <div className="space-y-3 max-w-md">
-                            <div>
-                              <label className="block text-[10px] text-slate-400 mb-1.5 font-mono font-bold">KODE OTENTIKASI ADMIN SEKTE BARU (OWNER LEVEL)</label>
-                              <div className="relative text-xs">
-                                <input 
-                                  type="text" 
-                                  value={editAdminPasscode} 
-                                  onChange={(e) => setEditAdminPasscode(e.target.value)}
-                                  placeholder="Masukkan password rahasia baru" 
-                                  className="w-full bg-slate-950 border border-slate-800 focus:border-rose-500/55 rounded-xl p-2.5 pr-10 text-white font-mono outline-none transition-all"
-                                />
-                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 font-mono text-xs pointer-events-none">
-                                  🔑
+                          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                            {allRegisteredUsers.filter(u => u.role === "owner" || u.role === "admin").map((st) => (
+                              <div key={st.uid} className="flex items-center justify-between bg-black/40 border border-white/5 rounded-xl px-3.5 py-2.5 text-xs font-mono">
+                                <div className="min-w-0">
+                                  <p className="text-white font-bold truncate">{st.displayName}</p>
+                                  <p className="text-[10px] text-slate-400 truncate">{st.email}</p>
+                                </div>
+                                <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase border ${st.role === "owner" ? "bg-rose-500/20 text-rose-300 border-rose-500/30" : "bg-emerald-500/15 text-emerald-300 border-emerald-500/25"}`}>
+                                  {st.role}
                                 </span>
                               </div>
-                              <p className="text-[9px] text-slate-500 mt-1 font-mono leading-relaxed">Password default sistem: <code className="text-rose-400">Aze15f&amp;%&amp;</code>. Beritahukan secara tertutup hanya kepada pengurus terpercaya.</p>
-                            </div>
-                            <button 
-                              onClick={handleSaveSecurityPasscode}
-                              className="py-2.5 px-5 bg-rose-600 hover:bg-rose-500 hover:shadow-lg hover:shadow-rose-600/10 text-black font-bold font-mono text-xs rounded-xl tracking-wider cursor-pointer transition-all mt-2"
-                            >
-                              PERBARUI PASSWORD KEAMANAN SEKTE
-                            </button>
+                            ))}
                           </div>
                         ) : (
                           <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/30 text-[11px] font-mono text-amber-200 leading-relaxed max-w-xl">
-                            🔒 <strong>AKSES DIKUNCI (KHUSUS OWNER)</strong> — Hanya akun berstatus <strong>OWNER</strong> yang berwenang melihat maupun mengubah Password Keamanan Sekte. Admin biasa hanya berhak mengelola konten portal, progress donasi, dan member biasa.
+                            🔒 <strong>AKSES DIKUNCI (KHUSUS OWNER)</strong> — Hanya akun berstatus <strong>OWNER</strong> yang berwenang melihat daftar audit staf penuh, mengubah link pembayaran donasi, serta mengangkat atau menurunkan Admin/Owner.
                           </div>
                         )}
                       </div>

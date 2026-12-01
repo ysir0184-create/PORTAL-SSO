@@ -71,7 +71,6 @@ export const initialDonation: DonationConfig = {
   targetName: "MEMPERBARUI LAYANAN ONLINE DATABASE & INFRASTRUCTURE",
   goal: 1500000,
   collected: 275000,
-  adminPasscode: "Aze15f&%&",
   paymentLink: "https://link.dana.id/minta?full_url=https://qr.dana.id/v1/281012012024052469157819",
   benefits: [
     "Nickname Anda diabadikan selamanya di jajaran Donatur Utama.",
@@ -211,16 +210,16 @@ export const originalAgungMembers = [
 ];
 
 export const APP_VERSION = "v1.0.4";
-export const APP_UPDATED_AT = "1 Des 2026 · 07:05 WIB";
+export const APP_UPDATED_AT = "1 Des 2026 · 07:15 WIB";
 
 export const changelogs = [
   {
     version: "v1.0.4 — Hierarki Owner vs Admin, Konfirmasi Hapus & Proteksi Halaman Atmin",
-    updatedAt: "1 Des 2026 · 07:05 WIB",
+    updatedAt: "1 Des 2026 · 07:15 WIB",
     items: [
       "Proteksi Halaman Atmin (Rickroll Trap): Pengunjung yang memaksa membuka halaman atmin tanpa kode otentikasi atau login email Admin/Owner akan langsung diputarkan video kejutan langsung di dalam web.",
       "Konfirmasi Hapus Database: Semua tombol hapus di panel database (Musik, Acara, Toko, Struktur, Legenda, Donatur, Kebijakan, Tautan, dan Member) kini menampilkan dialog 'Apakah Anda yakin?' agar tidak terhapus karena salah pencet.",
-      "Hierarki Hak Akses OWNER vs ADMIN: OWNER kini memegang wewenang eksklusif untuk mengangkat/menurunkan/menghapus Admin & Owner serta melihat/mengubah Password Keamanan Sekte. ADMIN fokus mengelola konten portal, progress donasi, dan member biasa.",
+      "Hierarki Hak Akses OWNER vs ADMIN: OWNER memegang wewenang eksklusif untuk mengangkat/menurunkan/menghapus Admin & Owner, mengubah link tujuan pembayaran donasi, serta melihat daftar audit staf penuh. ADMIN fokus mengelola konten portal, progress donasi, dan member biasa.",
       "Perbaikan Gangguan Tampilan & Login (removeChild) & Real-Time Cloud Sync: Menghapus AnimatePresence React 19, mengunci lang=\"id\" + notranslate, serta sinkronisasi Firestore onSnapshot langsung ke semua pengunjung."
     ],
     status: "new"
